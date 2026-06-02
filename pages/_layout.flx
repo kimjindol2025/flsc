@@ -1,0 +1,351 @@
+; pages/_layout.flx — 공통 레이아웃 헬퍼 (h() SSR 적용)
+
+(style layout_nav :bg "#6366f1" :p "0 24px" :display "flex" :items "center" :gap "4px")
+(style layout_wrap :max-w "960px" :mx "auto" :p "32px 24px")
+(style layout_foot :align "center" :p "32px" :color "#9ca3af" :size ".8rem"
+  :border-top "1px solid #e5e7eb" :mt "48px")
+(style nav-brand :color "white" :weight "700" :size "1.1rem" :mr "16px" :decoration "none")
+(style nav-link-base :color "white" :decoration "none" :p "12px 16px" :display "block")
+(style global-style :bg "#f9fafb" :color "#111")
+
+; DEV CSP — inline style + HMR connect 허용
+(define DEV-CSP "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; connect-src 'self' http://localhost:40851 ws://localhost:40851; font-src 'self' data:")
+
+; nav 링크 — 현재 경로 강조 + SPA 라우팅
+(defn nav-link [href label current]
+  (if (= href current)
+    (h "a" {:href href :class nav-link-base :data-spa "1" :style "background:rgba(255,255,255,.2)"} label)
+    (h "a" {:href href :class nav-link-base :data-spa "1" :style "opacity:.8"} label)))
+
+; 공통 글로벌 CSS — 모던 CSS 전면 적용
+(define GLOBAL-CSS "<style>
+:root{
+  --c-bg:#f9fafb;--c-surface:#fff;--c-border:#e5e7eb;
+  --c-text:#111827;--c-muted:#9ca3af;
+  --c-primary:#6366f1;--c-primary-d:#4f46e5;--c-primary-l:#ede9fe;
+  --c-success:#16a34a;--c-warning:#d97706;--c-danger:#dc2626;
+  --radius-sm:8px;--radius-md:12px;
+  --shadow-sm:0 1px 3px rgba(0,0,0,.07);--shadow-md:0 4px 16px rgba(0,0,0,.10);
+  --ease-spring:linear(0,0.009,0.035 2.1%,0.141,0.281 6.7%,0.723 12.9%,0.938 16.7%,1.017,1.06,1.081 21%,1.09,1.088 24.6%,1.081,1.037 33.3%,1.009 38.3%,1);
+  --ease-bounce:linear(0,0.063,0.25,0.563,1.001,1.199 18.2%,1.249,1.27,1.274,1.25 25%,1.008 32.8%,0.96,0.944 37%,0.944 38.6%,0.96,1.001 46.6%,1.015,1.016 52.5%,1.001 56.6%,0.994,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--c-bg);color:var(--c-text);min-height:100dvh}
+h1,h2,h3{text-wrap:balance;overflow-wrap:break-word}
+p,.muted{text-wrap:pretty;overflow-wrap:break-word}
+a{color:var(--c-primary);text-decoration:none}
+a:hover{text-decoration:underline;color:var(--c-primary-d)}
+.card{background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--radius-md);padding:20px;box-shadow:var(--shadow-sm);margin-bottom:16px;transition:box-shadow .2s var(--ease-spring)}
+.card:hover{box-shadow:var(--shadow-md)}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.76rem;font-weight:600}
+.badge-primary{background:var(--c-primary-l);color:var(--c-primary-d)}
+.badge-success{background:#dcfce7;color:var(--c-success)}
+.badge-warning{background:#fef3c7;color:var(--c-warning)}
+.badge-danger{background:#fee2e2;color:var(--c-danger)}
+.table-wrap{background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--radius-md);overflow:hidden;margin-bottom:16px;box-shadow:var(--shadow-sm)}
+table{width:100%;border-collapse:collapse}
+th{background:#f8fafc;padding:10px 14px;font-size:.82rem;font-weight:600;color:#6b7280;border-bottom:1px solid var(--c-border);text-align:left}
+td{padding:11px 14px;font-size:.9rem;border-bottom:1px solid #f1f3f6;transition:background .15s}
+tr:last-child td{border-bottom:none}
+tr:hover td{background:#f5f7ff}
+tr:has(input[type=checkbox]:checked) td{background:color-mix(in srgb,var(--c-primary) 6%,transparent)}
+form{display:grid;gap:14px;max-width:520px}
+label{font-size:.88rem;font-weight:600;display:block;margin-bottom:4px;transition:color .15s}
+.field:has(input:focus) label,.field:has(textarea:focus) label,.field:has(select:focus) label{color:var(--c-primary)}
+input,select{font:inherit;padding:9px 12px;border:1px solid #d1d5db;border-radius:var(--radius-sm);width:100%;background:var(--c-surface);color:var(--c-text);transition:all .18s}
+textarea{font:inherit;padding:9px 12px;border:1px solid #d1d5db;border-radius:var(--radius-sm);width:100%;background:var(--c-surface);color:var(--c-text);transition:all .18s;resize:none;min-height:90px;field-sizing:content;overflow-y:auto;max-height:360px}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--c-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--c-primary) 15%,transparent)}
+form:has(input:invalid:not(:placeholder-shown)) [type=submit]{opacity:.55;cursor:not-allowed}
+button,[type=submit]{font:inherit;background:var(--c-primary);color:#fff;border:none;border-radius:var(--radius-sm);padding:10px 22px;font-weight:600;cursor:pointer;width:fit-content;transition:transform .35s var(--ease-spring),background .18s,box-shadow .35s var(--ease-spring)}
+button:hover,[type=submit]:hover{background:var(--c-primary-d);transform:translateY(-2px);box-shadow:0 4px 12px rgba(99,102,241,.3)}
+button:active,[type=submit]:active{transform:translateY(0);box-shadow:none}
+button.secondary{background:#f3f4f6;color:#374151;border:1px solid #d1d5db}
+button.secondary:hover{background:#e5e7eb;transform:none;box-shadow:none}
+button.danger{background:var(--c-danger)}
+button.danger:hover{background:#b91c1c}
+.muted{color:var(--c-muted);font-size:.85rem}
+.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.grid-3{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.stat{background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--radius-md);padding:20px;box-shadow:var(--shadow-sm);transition:transform .4s var(--ease-spring),box-shadow .4s var(--ease-spring)}
+.stat:hover{transform:translateY(-3px);box-shadow:var(--shadow-md)}
+.stat .v{font-size:1.8rem;font-weight:800;color:var(--c-primary);line-height:1}
+.stat .l{font-size:.8rem;color:var(--c-muted);margin-top:6px;text-wrap:balance}
+@media(max-width:640px){body{font-size:15px}.table-wrap{overflow-x:auto}table{min-width:480px}}
+</style>")
+
+; 다크모드 토글 — localStorage 기반 영구 저장
+(define DARK-MODE-SCRIPT
+  "<script>(function(){
+var root=document.documentElement;
+var btn=document.getElementById('dark-btn');
+var DARK='fl-dark';
+function apply(dark){
+  root.style.colorScheme=dark?'dark':'light';
+  if(btn){btn.textContent=dark?'☀️':'🌙';btn.style.color=dark?'#fbbf24':'#94a3b8';}
+}
+apply(localStorage.getItem(DARK)==='1');
+if(btn){btn.addEventListener('click',function(){
+  var next=root.style.colorScheme!=='dark';
+  localStorage.setItem(DARK,next?'1':'0');
+  apply(next);
+});}
+})()</script>")
+
+; HMR 클라이언트 스크립트
+(define HMR-SCRIPT
+  "<script>(function(){var es=new EventSource('http://'+location.hostname+':40851/~hmr');es.onmessage=function(e){if(e.data==='reload')location.reload();};es.onerror=function(){setTimeout(function(){es.close();},5000);};})()</script>")
+
+; 브라우저 에러 수집 (개발: 40851/~errors, 프로덕션: /api/errors)
+; v0.2.1: 프로덕션 에러 리포팅 추가
+(define ERROR-COLLECTOR
+  "<script>(function(){
+var isDev=location.hostname==='localhost' || location.hostname==='127.0.0.1';
+var EVs=[
+  isDev ? 'http://'+location.hostname+':40851/~errors' : null,
+  '/api/errors'
+].filter(function(u){return u;});
+
+function send(type,msg,src,line,stack){
+  var payload={type:type,message:String(msg),source:src,line:line,stack:String(stack||''),url:location.href};
+  EVs.forEach(function(url){
+    fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).catch(function(){});
+  });
+}
+
+window.onerror=function(m,s,l,c,e){send('error',m,s,l,c,e&&e.stack);return false;};
+window.addEventListener('unhandledrejection',function(e){send('promise',e.reason&&e.reason.message||String(e.reason),'',0,0,e.reason&&e.reason.stack);});
+var _ce=console.error.bind(console);
+console.error=function(){_ce.apply(console,arguments);send('console',Array.from(arguments).join(' '),'',0,0,'');};
+})()</script>")
+
+; 성능 모니터링 스크립트 — 서킷 브레이커 탑재 (dec-009)
+; v0.3.0: 서킷 브레이커(timeout 500ms, 3회 실패→OPEN 30초)
+(define PERFORMANCE-MONITOR
+  "<script>(function(){
+var perfStart=performance.now();
+var apiCallStart={};
+var routeTransitionStart=null;
+
+// ── 서킷 브레이커 (dec-009) ──────────────────────────────────
+var CB={
+  state:'closed',      // closed | open | half-open
+  failures:0,
+  FAIL_THRESHOLD:3,
+  TIMEOUT_MS:500,
+  RESET_MS:30000,
+  openedAt:null
+};
+
+function cbSend(payload){
+  if(CB.state==='open'){
+    var elapsed=Date.now()-CB.openedAt;
+    if(elapsed>CB.RESET_MS){
+      CB.state='half-open';
+      console.log('[circuit] half-open — 재시도');
+    } else {
+      return; // 차단
+    }
+  }
+  var ctrl=new AbortController();
+  var timer=setTimeout(function(){ctrl.abort();},CB.TIMEOUT_MS);
+  fetch('/api/metrics',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload),
+    signal:ctrl.signal
+  }).then(function(){
+    clearTimeout(timer);
+    if(CB.state==='half-open'){
+      CB.state='closed'; CB.failures=0;
+      console.log('[circuit] closed — 복구');
+    }
+  }).catch(function(e){
+    clearTimeout(timer);
+    CB.failures++;
+    if(CB.failures>=CB.FAIL_THRESHOLD&&CB.state!=='open'){
+      CB.state='open'; CB.openedAt=Date.now();
+      console.warn('[circuit] open — 모니터링 일시 중단 (30s)');
+    } else if(CB.state==='half-open'){
+      CB.state='open'; CB.openedAt=Date.now();
+    }
+  });
+}
+// ─────────────────────────────────────────────────────────────
+
+// 1️⃣  페이지 로드 시간
+window.addEventListener('load',function(){
+  var loadTime=performance.now()-perfStart;
+  cbSend({metric:'page-load',value:Math.round(loadTime),unit:'ms'});
+});
+
+// 2️⃣  API 응답 시간 추적 (모니터링 자신 제외)
+var origFetch=window.fetch;
+window.fetch=function(){
+  var args=Array.from(arguments);
+  var url=String(args[0]||'');
+  if(url.indexOf('/api/metrics')===0) return origFetch.apply(this,args);
+  var callId=Math.random().toString(36);
+  apiCallStart[callId]=performance.now();
+  return origFetch.apply(this,args).then(function(r){
+    var elapsed=Math.round(performance.now()-apiCallStart[callId]);
+    cbSend({metric:'api-call',value:elapsed,unit:'ms',endpoint:url.split('?')[0]});
+    return r;
+  }).catch(function(e){
+    var elapsed=Math.round(performance.now()-apiCallStart[callId]);
+    cbSend({metric:'api-error',value:elapsed,unit:'ms',error:String(e)});
+    throw e;
+  });
+};
+
+// 3️⃣  라우트 전환 시간 (SPA 네비게이션)
+var origPushState=history.pushState;
+history.pushState=function(){
+  if(routeTransitionStart!==null){
+    var elapsed=Math.round(performance.now()-routeTransitionStart);
+    cbSend({metric:'route-transition',value:elapsed,unit:'ms',href:location.pathname});
+    routeTransitionStart=null;
+  }
+  return origPushState.apply(this,arguments);
+};
+
+// SPA 라우트 시작 감지
+document.addEventListener('click',function(e){
+  var a=e.target.closest('[data-spa]');
+  if(a){routeTransitionStart=performance.now();}
+});
+
+// 4️⃣  Long Task 감지 (Performance Observer)
+if(window.PerformanceObserver){
+  try{
+    var longTaskObs=new PerformanceObserver(function(list){
+      list.getEntries().forEach(function(entry){
+        if(entry.duration>50){
+          cbSend({metric:'long-task',value:Math.round(entry.duration),unit:'ms'});
+        }
+      });
+    });
+    longTaskObs.observe({entryTypes:['longtask']});
+  }catch(e){}
+}
+
+// 5️⃣  메모리 모니터링 (5초마다)
+if(performance.memory){
+  setInterval(function(){
+    var used=Math.round(performance.memory.usedJSHeapSize/1048576);
+    cbSend({metric:'memory',value:used,unit:'MB'});
+  },5000);
+}
+})()</script>")
+
+; SPA 클라이언트 라우터 — View Transitions API 적용
+(define SPA-ROUTER
+  "<script>(function(){
+function doNav(href){
+  return fetch(href,{headers:{'X-SPA':'1'}})
+    .then(function(r){return r.text();})
+    .then(function(html){
+      var doc=new DOMParser().parseFromString(html,'text/html');
+      var nw=doc.querySelector('[class*=\"layout_wrap\"]');
+      var cw=document.querySelector('[class*=\"layout_wrap\"]');
+      if(nw&&cw)cw.innerHTML=nw.innerHTML;
+      doc.querySelectorAll('script:not([src])').forEach(function(s){
+        if(s.textContent.indexOf('_fl.')>-1){try{eval(s.textContent);}catch(e){}}
+      });
+      if(window._fl)window._fl.dispatch('route',href);
+      history.pushState({href:href},'',href);
+      window.scrollTo(0,0);
+    })
+    .catch(function(){location.href=href;});
+}
+function spa(href){
+  if(document.startViewTransition){
+    document.startViewTransition(function(){return doNav(href);});
+  }else{
+    doNav(href);
+  }
+}
+document.addEventListener('click',function(e){
+  var a=e.target.closest('[data-spa]');
+  if(!a)return;
+  e.preventDefault();
+  spa(a.getAttribute('href'));
+});
+window.addEventListener('popstate',function(e){
+  var href=e.state&&e.state.href?e.state.href:location.pathname;
+  spa(href);
+});
+})()</script>")
+
+; ── SEO meta 태그 생성 ──
+; 사용: (seo-tags {:title "제목" :desc "설명" :image "/og.png" :type "article"})
+(defn seo-tags [m]
+  (let [title  (if (= (get m "title") nil) "" (str (get m "title")))
+        desc   (if (= (get m "desc") nil) "" (str (get m "desc")))
+        image  (get m "image")
+        type   (if (= (get m "type") nil) "website" (str (get m "type")))
+        url    (if (= (get m "url") nil) "" (str (get m "url")))]
+    (str
+      (h! "meta" {:name "description" :content desc})
+      (h! "meta" {:property "og:title" :content title})
+      (h! "meta" {:property "og:description" :content desc})
+      (h! "meta" {:property "og:type" :content type})
+      (if (= image nil) "" (h! "meta" {:property "og:image" :content (str image)}))
+      (if (= url "") "" (h! "meta" {:property "og:url" :content url}))
+      (h! "meta" {:name "twitter:card" :content "summary_large_image"})
+      (h! "meta" {:name "twitter:title" :content title})
+      (h! "meta" {:name "twitter:description" :content desc})
+      (if (= image nil) "" (h! "meta" {:name "twitter:image" :content (str image)})))))
+
+; 공통 레이아웃 → HTML 문자열 (meta-str: seo-tags 결과 또는 nil)
+(defn layout-core [title content req meta-str]
+  (let [path (server-req-path req)]
+    (str
+      "<!DOCTYPE html>"
+      (h "html" {:lang "ko"}
+        (str
+          (h "head" {}
+            (str
+              (h! "meta" {:charset "utf-8"})
+              (h! "meta" {:name "viewport" :content "width=device-width,initial-scale=1"})
+              (h "title" {} (str title " — FreeLang Front"))
+              (if (= meta-str nil) "" meta-str)
+              GLOBAL-CSS))
+          (h "body" {}
+            (str
+              (h "nav" {:class layout_nav}
+                (str
+                  (h "a" {:href "/" :class nav-brand} "FL Front")
+                  (nav-link "/" "홈" path)
+                  (nav-link "/dashboard" "대시보드" path)
+                  (nav-link "/counter" "카운터" path)
+                  (nav-link "/contact" "문의" path)
+                  (nav-link "/styled" "스타일" path)
+                  (nav-link "/todo" "To-do" path)
+                  (nav-link "/notes" "Notes" path)
+                  (nav-link "/about" "About" path)
+                  (h "a" {:href "/logout" :class nav-link-base :style "opacity:.8;margin-left:auto"} "로그아웃")
+                  (h "button" {:id "dark-btn" :title "다크모드" :style "background:none;border:1px solid rgba(255,255,255,.2);color:#94a3b8;border-radius:6px;padding:5px 10px;font-size:.85rem;cursor:pointer;margin-left:8px;transition:all .15s;flex-shrink:0"} "🌙")))
+              (h "div" {:class layout_wrap} content)
+              (h "footer" {:class layout_foot} "FreeLang Front v0.1 · npm install 0개 · SSR · Island")
+              ERROR-COLLECTOR
+              PERFORMANCE-MONITOR
+              SPA-ROUTER
+              DARK-MODE-SCRIPT
+              HMR-SCRIPT)))))))
+
+; layout — 기존 호환 유지
+(defn layout [title content req]
+  (layout-core title content req nil))
+
+; layout-html — server-html + DEV CSP
+(defn layout-html [title content req]
+  (server_header
+    (server-html (layout title content req))
+    "Content-Security-Policy" DEV-CSP))
+
+; layout-html-seo — SEO meta 포함 버전
+; 사용: (layout-html-seo "제목" content req {:title "..." :desc "..." :image "/og.png"})
+(defn layout-html-seo [title content req seo-opts]
+  (server_header
+    (server-html (layout-core title content req (seo-tags seo-opts)))
+    "Content-Security-Policy" DEV-CSP))

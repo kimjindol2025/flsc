@@ -1,0 +1,9 @@
+{
+  "name": "flsc",
+  "version": "0.1.0",
+  "scripts": {
+    "build": "node fl-front-build.js",
+    "start": "node fl-front-build.js && node /root/freelang-v11/bootstrap.js run _app.fl",
+    "dev": "node dev-server.js"
+  }
+}

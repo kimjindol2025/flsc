@@ -1,0 +1,20 @@
+; pages/api/sites/[id]/crawl.flx — POST /api/sites/:id/crawl
+
+(load "db.fl")
+(load "indexer.fl")
+(load "crawler.fl")
+
+(defn render [$req]
+  (server-json {"error" "POST only"} 405))
+
+(defn render_post [req]
+  (try
+    (let [$id   (get (get req "params") "id")
+          $site (site-get $id)]
+      (if (not $site)
+        (server-json {"error" "Not found"} 404)
+        (let [$body  (get req "body")
+              $url   (str-trim (or (get $body "url") (str "http://" (get $site "domain"))))
+              $stats (crawl-site $id $url)]
+          (server-json {"ok" true "stats" $stats "start_url" $url} 200))))
+    (catch $e (server-json {"error" (str $e)} 500))))

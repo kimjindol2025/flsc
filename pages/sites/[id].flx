@@ -1,0 +1,144 @@
+; pages/sites/[id].flx — 사이트 상세 페이지
+
+(load "db.fl")
+
+(defn render [$req]
+  (let [$id   (get (get $req "params") "id")
+        $site (site-get $id)]
+    (if (not $site)
+      (server-html "<html><body style='background:#0d0d12;color:#dde1f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><div><h1>404</h1><p>사이트를 찾을 수 없습니다</p><a href='/' style='color:#6366f1'>← 대시보드</a></div></body></html>")
+      (let [$domain (get $site "domain")]
+        (server-html (str
+
+          """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>"""
+          $domain
+          """ — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--warn:#f59e0b;--err:#ef4444;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:1000px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px;flex-wrap:wrap}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.sep{color:var(--faint)}
+.page-title{font-size:1.4rem;font-weight:900;color:var(--tx)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px}
+.stat{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:16px;text-align:center}
+.stat-n{font-size:1.8rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-l{font-size:.7rem;color:var(--dim);margin-top:3px}
+.section{background:var(--surface);border:1px solid var(--rim);border-radius:14px;padding:20px;margin-bottom:20px}
+.section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.section-title{font-size:.78rem;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:.82rem;font-weight:700;cursor:pointer;transition:opacity .2s}
+.btn:hover{opacity:.9}
+.btn-line{background:none;border:1px solid var(--faint);color:var(--dim);border-radius:8px;padding:8px 14px;font-size:.78rem;font-weight:600;cursor:pointer;transition:all .2s}
+.btn-line:hover{border-color:var(--pop);color:var(--pop)}
+.page-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--faint);font-size:.82rem}
+.page-item:last-child{border:none}
+.status-badge{padding:2px 8px;border-radius:4px;font-size:.68rem;font-weight:700;flex-shrink:0}
+.s200{background:rgba(16,185,129,.12);color:#34d399}
+.s4xx{background:rgba(239,68,68,.12);color:#f87171}
+.s-other{background:rgba(107,114,128,.1);color:var(--dim)}
+.page-url{flex:1;color:var(--tx);word-break:break-all}
+.page-title{color:var(--dim);font-size:.75rem}
+.empty-data{text-align:center;color:var(--dim);padding:20px}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--go);color:#fff;padding:12px 18px;border-radius:10px;font-size:.85rem;font-weight:600;display:none;z-index:99}
+.crawl-url{display:flex;gap:8px;margin-top:12px}
+.crawl-url input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:8px;padding:9px 14px;font-size:.85rem;font-family:inherit;outline:none;transition:border-color .2s}
+.crawl-url input:focus{border-color:var(--pop)}
+@media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span class="sep">/</span>
+    <span class="page-title">"""
+          $domain
+          """</span>
+  </div>
+  <div class="stats" id="stats">
+    <div class="stat"><div class="stat-n" id="st-indexed">-</div><div class="stat-l">색인 페이지</div></div>
+    <div class="stat"><div class="stat-n" id="st-crawled">-</div><div class="stat-l">크롤 완료</div></div>
+    <div class="stat"><div class="stat-n" id="st-pending">-</div><div class="stat-l">크롤 대기</div></div>
+    <div class="stat"><div class="stat-n" id="st-errors">-</div><div class="stat-l">오류</div></div>
+  </div>
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">크롤 실행</div>
+    </div>
+    <div style="font-size:.82rem;color:var(--dim);margin-bottom:10px">시작 URL을 지정하고 크롤을 시작합니다. 동일 도메인 링크를 최대 50페이지까지 탐색합니다.</div>
+    <div class="crawl-url">
+      <input id="crawl-url" value="http://"""
+          $domain
+          """" placeholder="https://...">
+      <button class="btn" onclick="runCrawl()">크롤 시작</button>
+    </div>
+  </div>
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">색인된 페이지</div>
+      <button class="btn-line" onclick="loadPages()">새로고침</button>
+    </div>
+    <div id="pages-list"><div class="empty-data">로드 중...</div></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+var SITE_ID='"""
+          $id
+          """';
+function toast(msg,color){
+  var el=document.getElementById('toast');
+  el.textContent=msg;el.style.background=color||'#10b981';
+  el.style.display='block';setTimeout(function(){el.style.display='none'},2500);
+}
+function loadStats(){
+  fetch('/api/sites/'+SITE_ID).then(function(r){return r.json()}).then(function(d){
+    var st=d.stats||{};
+    document.getElementById('st-indexed').textContent=st.indexed||0;
+    document.getElementById('st-crawled').textContent=st.crawled||0;
+    document.getElementById('st-pending').textContent=st.pending||0;
+    document.getElementById('st-errors').textContent=st.errors||0;
+    var pages=d.pages||[];
+    var el=document.getElementById('pages-list');
+    if(!pages.length){el.innerHTML='<div class="empty-data">아직 색인된 페이지가 없습니다</div>';return;}
+    el.innerHTML=pages.map(function(p){
+      var sc=p.status_code||0;
+      var cls=sc===200?'s200':sc>=400?'s4xx':'s-other';
+      return '<div class="page-item">'
+        +'<span class="status-badge '+cls+'">'+sc+'</span>'
+        +'<div style="flex:1">'
+        +'<div class="page-url">'+p.url+'</div>'
+        +(p.title?'<div class="page-title">'+p.title+'</div>':'')
+        +'</div></div>';
+    }).join('');
+  });
+}
+function loadPages(){loadStats();}
+function runCrawl(){
+  var url=document.getElementById('crawl-url').value.trim();
+  toast('크롤 시작...','#6366f1');
+  fetch('/api/sites/'+SITE_ID+'/crawl',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({url:url})
+  }).then(function(r){return r.json()}).then(function(d){
+    if(d.ok){toast('크롤 완료! 색인: '+(d.stats&&d.stats.indexed||0)+'개');}
+    else toast(d.error||'실패','#ef4444');
+    loadStats();
+  });
+}
+loadStats();
+</script>
+</body>
+</html>
+"""
+
+        ))))))

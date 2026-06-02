@@ -1,0 +1,151 @@
+; pages/index.flx — flsc 대시보드
+
+(load "db.fl")
+
+(defn render [$req]
+  (server-html (str
+
+    """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FLSC — FreeLang Search Console</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);
+  --pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--warn:#f59e0b;--err:#ef4444;
+  --tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:1100px;margin:0 auto;padding:36px 20px}
+.header{display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;flex-wrap:wrap;gap:12px}
+.logo{font-size:1.5rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.logo sub{font-size:.65rem;font-weight:500;color:var(--dim);-webkit-text-fill-color:var(--dim);vertical-align:middle;margin-left:6px}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:10px;padding:10px 20px;font-size:.85rem;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block;transition:opacity .2s}
+.btn:hover{opacity:.9;color:#fff}
+.btn-sm{padding:6px 14px;font-size:.78rem}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:28px}
+.stat{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:18px;text-align:center}
+.stat-n{font-size:2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-l{font-size:.72rem;color:var(--dim);margin-top:4px}
+.section-title{font-size:.75rem;font-weight:700;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
+.card{background:var(--surface);border:1px solid var(--rim);border-radius:14px;margin-bottom:12px;overflow:hidden;transition:border-color .2s}
+.card:hover{border-color:rgba(99,102,241,.4)}
+.card-head{padding:16px 20px;display:flex;align-items:center;gap:12px}
+.domain{font-size:1rem;font-weight:700;color:var(--tx);flex:1}
+.pill{padding:3px 10px;border-radius:99px;font-size:.7rem;font-weight:700}
+.pill-go{background:rgba(16,185,129,.12);color:#34d399;border:1px solid rgba(16,185,129,.2)}
+.pill-dim{background:rgba(107,114,128,.1);color:var(--dim);border:1px solid rgba(107,114,128,.15)}
+.card-meta{padding:0 20px 12px;display:flex;gap:20px;flex-wrap:wrap}
+.meta-item{font-size:.78rem;color:var(--dim)}
+.meta-item span{color:var(--tx);font-weight:600}
+.card-actions{padding:0 20px 14px;display:flex;gap:8px}
+.btn-line{background:none;border:1px solid var(--faint);color:var(--dim);border-radius:8px;padding:6px 14px;font-size:.78rem;font-weight:600;cursor:pointer;text-decoration:none;transition:all .2s;display:inline-block}
+.btn-line:hover{border-color:var(--pop);color:var(--pop)}
+.empty{text-align:center;padding:60px 20px;color:var(--dim);border:1px dashed var(--faint);border-radius:14px}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--go);color:#fff;padding:12px 18px;border-radius:10px;font-size:.85rem;font-weight:600;display:none;z-index:99}
+.search-bar{display:flex;gap:8px;margin-bottom:28px}
+.search-bar input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:10px;padding:12px 16px;font-size:.9rem;font-family:inherit;outline:none;transition:border-color .2s}
+.search-bar input:focus{border-color:var(--pop)}
+@media(max-width:600px){.stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="logo">FLSC <sub>FreeLang Search Console</sub></div>
+    <div style="display:flex;gap:8px">
+      <a href="/search" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">검색</a>
+      <a href="/sites/add" class="btn btn-sm">+ 사이트 등록</a>
+    </div>
+  </div>
+  <div class="search-bar">
+    <input id="q" placeholder="전체 색인에서 검색..." onkeydown="if(event.key==='Enter')doSearch()">
+    <button class="btn" onclick="doSearch()">검색</button>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="stat-n" id="s-sites">0</div><div class="stat-l">등록 사이트</div></div>
+    <div class="stat"><div class="stat-n" id="s-pages">0</div><div class="stat-l">색인 페이지</div></div>
+    <div class="stat"><div class="stat-n" id="s-crawled">0</div><div class="stat-l">크롤 완료</div></div>
+  </div>
+  <div class="section-title">등록된 사이트</div>
+  <div id="sites-list"></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+function toast(msg,color){
+  var el=document.getElementById('toast');
+  el.textContent=msg;el.style.background=color||'#10b981';
+  el.style.display='block';setTimeout(function(){el.style.display='none'},2500);
+}
+function doSearch(){
+  var q=document.getElementById('q').value.trim();
+  if(q) location.href='/search?q='+encodeURIComponent(q);
+}
+function load(){
+  fetch('/api/sites').then(function(r){return r.json()}).then(function(d){
+    var sites=d.sites||[];
+    document.getElementById('s-sites').textContent=sites.length;
+    if(!sites.length){
+      document.getElementById('sites-list').innerHTML='<div class="empty">등록된 사이트가 없습니다<br><br><a href="/sites/add" style="color:var(--pop)">+ 첫 번째 사이트 등록</a></div>';
+      return;
+    }
+    var totalPages=0,totalCrawled=0;
+    var pending=sites.length;
+    var items=[];
+    sites.forEach(function(s,i){
+      fetch('/api/sites/'+s.id).then(function(r){return r.json()}).then(function(d){
+        var st=d.stats||{};
+        totalPages+=st.indexed||0;totalCrawled+=st.crawled||0;
+        items[i]={site:s,stats:st};
+        pending--;
+        if(!pending){
+          document.getElementById('s-pages').textContent=totalPages;
+          document.getElementById('s-crawled').textContent=totalCrawled;
+          document.getElementById('sites-list').innerHTML=items.map(function(item){
+            var s=item.site,st=item.stats;
+            return '<div class="card">'
+              +'<div class="card-head">'
+              +'<div class="domain">'+s.domain+'</div>'
+              +'<span class="pill '+(st.indexed>0?'pill-go':'pill-dim')+'">'+
+                (st.indexed>0?st.indexed+'개 색인':'미색인')+'</span>'
+              +'</div>'
+              +'<div class="card-meta">'
+              +'<div class="meta-item">크롤: <span>'+(st.crawled||0)+'</span></div>'
+              +'<div class="meta-item">대기: <span>'+(st.pending||0)+'</span></div>'
+              +'<div class="meta-item">오류: <span>'+(st.errors||0)+'</span></div>'
+              +'</div>'
+              +'<div class="card-actions">'
+              +'<a href="/sites/'+s.id+'" class="btn-line">상세</a>'
+              +'<button class="btn-line" onclick="crawl(\''+s.id+'\',\'http://'+s.domain+'\')">크롤 실행</button>'
+              +'<button class="btn-line" style="color:var(--err);border-color:rgba(239,68,68,.2)" onclick="del(\''+s.id+'\')">삭제</button>'
+              +'</div></div>';
+          }).join('');
+        }
+      });
+    });
+  });
+}
+function crawl(id,url){
+  toast('크롤 시작...','#6366f1');
+  fetch('/api/sites/'+id+'/crawl',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:url})})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(d.ok) toast('완료! 색인: '+(d.stats&&d.stats.indexed||0)+'개');
+      else toast(d.error||'실패','#ef4444');
+      load();
+    });
+}
+function del(id){
+  if(!confirm('삭제?')) return;
+  fetch('/api/sites/'+id+'/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(){toast('삭제됨');load()});
+}
+load();
+</script>
+</body>
+</html>
+"""
+
+  )))

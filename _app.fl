@@ -1,0 +1,1739 @@
+; _app.fl — 자동 생성. 직접 수정 금지.
+; 생성: 2026-06-02T17:57:27.757Z
+
+
+; ── fl-front 내장 헬퍼 (자동 주입) ──
+
+; ── 누락 stdlib 보완 ──
+; nil? — FreeLang에 없는 함수 보완
+(defn nil? [x] (= x nil))
+
+; round — 반올림 (% 연산자로 소수점 추출)
+(defn round [n]
+  (let [frac (% n 1)]
+    (if (>= frac 0.5)
+      (+ (- n frac) 1)
+      (- n frac))))
+
+; str-slice — 부분 문자열 추출
+(defn str-slice [s start end]
+  (let [chars (str-split (str s) "")
+        idx   (atom 0)]
+    (arr-join
+      (filter
+        (fn [_c]
+          (let [i (deref idx)
+                _ (swap! idx (fn [n] (+ n 1)))]
+            (and (>= i start) (< i end))))
+        chars)
+      "")))
+
+; map-indexed — 인덱스 포함 map (atom 카운터 방식)
+(defn map-indexed [f arr]
+  (let [idx (atom 0)]
+    (map
+      (fn [item]
+        (let [i (deref idx)
+              _ (swap! idx (fn [n] (+ n 1)))]
+          (f i item)))
+      arr)))
+
+; server-html alias — snake_case 혼동 방지
+(defn server-html [html] (server_html html))
+
+; empty? — 빈 컬렉션 체크
+(defn empty? [x] (if (= x nil) true (= (length x) 0)))
+
+; form-field: JSON + urlencoded 둘 다 지원
+(defn form-field [req key]
+  (let [raw (get req "body")]
+    (if (= raw nil)
+      ""
+      (let [val (get raw key)]
+        (if (= val nil) "" (str val))))))
+
+; form-data — body 전체 맵 반환
+(defn form-data [req]
+  (let [body (get req "body")]
+    (if (= body nil) {} body)))
+
+; form-get — 특정 키 읽기 (없으면 "")
+(defn form-get [req key]
+  (let [body (get req "body")]
+    (if (= body nil) ""
+      (let [v (get body key)]
+        (if (= v nil) "" (str v))))))
+
+; form-validate — 필수 키 검증 → {"valid" true/false "errors" [...누락키]}
+(defn form-validate [req keys]
+  (let [missing (filter keys (fn [k] (= (form-get req k) "")))]
+    {"valid" (= (length missing) 0)
+     "errors" missing}))
+
+; url-decode: + → 공백 처리
+(defn url-decode [s]
+  (if (= s nil) ""
+    (str-replace-in (str s) "+" " ")))
+
+; 에러 오버레이 HTML 렌더러 — AI 친화적 메시지 포함
+(defn dev-error-page [route msg]
+  (let [hint (if (> (str-count (str msg) "not found") 0)
+               (str "<div style='background:#1c1917;border:1px solid #78350f;border-radius:8px;padding:16px;margin-top:16px'>"
+                    "<div style='color:#fbbf24;font-size:.8rem;font-weight:700;margin-bottom:8px'>💡 AI 힌트</div>"
+                    "<div style='color:#fde68a;font-size:.85rem;line-height:1.6'>"
+                    "함수명 오타 가능성 있음.<br>"
+                    "올바른 목록: <code>AGENTS.md</code> 참고<br>"
+                    "server_ 함수는 언더스코어(snake_case) 사용<br>"
+                    "예: server-html → server_html ❌, server-html ✅"
+                    "</div></div>")
+               "")]
+    (server_status 500
+      (str "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+           "<title>Error — FL-Front</title>"
+           "<style>body{margin:0;font-family:monospace;background:#0d0d0d;color:#fff}"
+           ".box{max-width:860px;margin:60px auto;padding:40px}"
+           ".tag{display:inline-block;background:#ef4444;color:white;font-size:.75rem;"
+           "padding:4px 10px;border-radius:4px;margin-bottom:16px;font-weight:700}"
+           "h1{font-size:1.4rem;margin:0 0 16px;color:#fca5a5}"
+           "pre{background:#1a1a1a;border:1px solid #333;border-radius:8px;"
+           "padding:24px;overflow-x:auto;font-size:.85rem;line-height:1.6;color:#f87171}"
+           ".route{color:#9ca3af;font-size:.85rem;margin-bottom:8px}"
+           "code{background:#292524;padding:2px 6px;border-radius:3px;color:#fde68a}"
+           "</style>"
+           "</head><body><div class='box'>"
+           "<span class='tag'>Runtime Error</span>"
+           "<div class='route'>" route "</div>"
+           "<h1>서버 오류가 발생했습니다</h1>"
+           "<pre>" msg "</pre>"
+           hint
+           "</div></body></html>"))))
+
+; ── h() SSR — HTML 문자열 빌더 ──
+; 사용: (h "div" {:class btn :id "main"} "내용")
+; 사용: (h "div" {:class card} (h "p" {} "자식"))
+; 자식이 배열이면 자동으로 결합
+
+(defn arr-join [arr sep]
+  (reduce
+    (fn [acc x] (if (= acc "") (str x) (str acc sep x)))
+    "" arr))
+
+; 큰따옴표 문자
+(define DQUOTE (first (str-split (json-str "x") "x")))
+
+(defn h-attrs [attrs]
+  (if (= attrs nil) ""
+    (let [pairs (map-entries attrs)]
+      (arr-join
+        (filter (fn [s] (not (= s "")))
+          (map (fn [pair]
+            (let [k (get pair 0)
+                  v (get pair 1)]
+              (if (= v nil) ""
+                (str " " k "=" DQUOTE (str v) DQUOTE))))
+            pairs))
+        ""))))
+
+(defn h [tag attrs content]
+  (let [a (h-attrs attrs)
+        c (if (= content nil) "" (str content))]
+    (str "<" tag a ">" c "</" tag ">")))
+
+; 자기닫힘 태그용
+(defn h! [tag attrs]
+  (str "<" tag (h-attrs attrs) ">"))
+
+; 404 핸들러
+(defn not_found_handler [req]
+  (server_status 404
+    "<!DOCTYPE html><html><head><meta charset='utf-8'><title>404 — 페이지를 찾을 수 없음 — FreeLang Front</title>
+<style>body{font-family:sans-serif;margin:0;background:#f9fafb}
+.box{max-width:480px;margin:120px auto;text-align:center;padding:24px}
+h1{font-size:4rem;margin:0;color:#6366f1}p{color:#6b7280}
+a{color:#6366f1;text-decoration:none;font-weight:600}</style></head>
+<body><div class='box'><h1>404</h1>
+<p>요청하신 페이지를 찾을 수 없습니다.</p>
+<a href='/'>← 홈으로</a></div></body></html>"))
+
+
+; ── CSS 스타일 클래스 바인딩 ──
+(define layout_nav "layout_nav__9b42")
+(define layout_wrap "layout_wrap__5aaf")
+(define layout_foot "layout_foot__a6f2")
+(define nav_brand "nav_brand__c420")
+(define nav-brand "nav_brand__c420")
+(define nav_link_base "nav_link_base__8b84")
+(define nav-link-base "nav_link_base__8b84")
+(define global_style "global_style__f39f")
+(define global-style "global_style__f39f")
+
+; ── 레이아웃·헬퍼 함수 ──
+; ── _layout.flx ──
+; pages/_layout.flx — 공통 레이아웃 헬퍼 (h() SSR 적용)
+
+; DEV CSP — inline style + HMR connect 허용
+(define DEV-CSP "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; connect-src 'self' http://localhost:40851 ws://localhost:40851; font-src 'self' data:")
+
+; nav 링크 — 현재 경로 강조 + SPA 라우팅
+(defn nav-link [href label current]
+  (if (= href current)
+    (h "a" {:href href :class nav-link-base :data-spa "1" :style "background:rgba(255,255,255,.2)"} label)
+    (h "a" {:href href :class nav-link-base :data-spa "1" :style "opacity:.8"} label)))
+
+; 공통 글로벌 CSS — 모던 CSS 전면 적용
+(define GLOBAL-CSS "<style>/* ━━━ OKLCH + Relative Colors + light-dark() 다크모드 ━━━ */
+:root{
+  color-scheme: light dark;
+
+  /* OKLCH 팔레트 — 지각적으로 균일한 색상 */
+  --c-primary:   oklch(0.55 0.22 264);
+  --c-primary-d: oklch(from var(--c-primary) calc(l - 0.07) c h);
+  --c-primary-l: oklch(from var(--c-primary) 0.94 0.05 h);
+  --c-success:   oklch(0.55 0.17 145);
+  --c-warning:   oklch(0.62 0.15 76);
+  --c-danger:    oklch(0.50 0.20 25);
+
+  /* light-dark() — 다크모드 자동 전환 */
+  --c-bg:      light-dark(oklch(0.97 0.01 264), oklch(0.12 0.015 264));
+  --c-surface: light-dark(oklch(1 0 0),          oklch(0.17 0.012 264));
+  --c-border:  light-dark(oklch(0.91 0.01 264),  oklch(0.27 0.015 264));
+  --c-text:    light-dark(oklch(0.17 0.01 264),  oklch(0.92 0.005 264));
+  --c-muted:   light-dark(oklch(0.65 0.01 264),  oklch(0.52 0.01 264));
+  --c-nav-bg:  light-dark(oklch(0.17 0.03 264),  oklch(0.10 0.02 264));
+
+  --radius-sm:8px;--radius-md:12px;
+  --shadow-sm:0 1px 3px oklch(0 0 0 / .07);
+  --shadow-md:0 4px 16px oklch(0 0 0 / .12);
+  --ease-spring:linear(0,0.009,0.035 2.1%,0.141,0.281 6.7%,0.723 12.9%,0.938 16.7%,1.017,1.06,1.081 21%,1.09,1.088 24.6%,1.081,1.037 33.3%,1.009 38.3%,1);
+  --ease-bounce:linear(0,0.063,0.25,0.563,1.001,1.199 18.2%,1.249,1.27,1.274,1.25 25%,1.008 32.8%,0.96,0.944 37%,0.944 38.6%,0.96,1.001 46.6%,1.015,1.016 52.5%,1.001 56.6%,0.994,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--c-bg);color:var(--c-text);min-height:100dvh}
+h1,h2,h3{text-wrap:balance;overflow-wrap:break-word}
+p{text-wrap:pretty;overflow-wrap:break-word;margin:8px 0;line-height:1.6}
+a{color:var(--c-primary);text-decoration:none;transition:color .15s}
+a:hover{text-decoration:underline;color:var(--c-primary-d)}
+.card{background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--radius-md);padding:20px;box-shadow:var(--shadow-sm);margin-bottom:16px;transition:box-shadow .3s var(--ease-spring),transform .3s var(--ease-spring)}
+.card:hover{box-shadow:var(--shadow-md);transform:translateY(-2px)}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.76rem;font-weight:600}
+.badge-primary{background:var(--c-primary-l);color:var(--c-primary-d)}
+.badge-success{background:#dcfce7;color:var(--c-success)}
+.badge-warning{background:#fef3c7;color:var(--c-warning)}
+.badge-danger{background:#fee2e2;color:var(--c-danger)}
+.table-wrap{background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--radius-md);overflow:hidden;margin-bottom:16px;box-shadow:var(--shadow-sm)}
+table{width:100%;border-collapse:collapse}
+th{background:#f8fafc;padding:10px 14px;font-size:.82rem;font-weight:600;color:#6b7280;border-bottom:1px solid var(--c-border);text-align:left}
+td{padding:11px 14px;font-size:.9rem;border-bottom:1px solid #f1f3f6;transition:background .15s}
+tr:last-child td{border-bottom:none}
+tr:hover td{background:#f5f7ff}
+tr:has(input[type=checkbox]:checked) td{background:color-mix(in srgb,var(--c-primary) 6%,transparent)}
+form{display:grid;gap:14px;max-width:520px}
+label{font-size:.88rem;font-weight:600;display:block;margin-bottom:4px;transition:color .15s}
+.field:has(input:focus) label,.field:has(textarea:focus) label,.field:has(select:focus) label{color:var(--c-primary)}
+input,select{font:inherit;padding:9px 12px;border:1px solid #d1d5db;border-radius:var(--radius-sm);width:100%;background:var(--c-surface);color:var(--c-text);transition:all .18s}
+textarea{font:inherit;padding:9px 12px;border:1px solid #d1d5db;border-radius:var(--radius-sm);width:100%;background:var(--c-surface);color:var(--c-text);transition:all .18s;resize:none;min-height:90px;field-sizing:content;overflow-y:auto;max-height:360px}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--c-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--c-primary) 15%,transparent)}
+form:has(input:invalid:not(:placeholder-shown)) [type=submit]{opacity:.55;cursor:not-allowed}
+button,[type=submit]{font:inherit;background:var(--c-primary);color:#fff;border:none;border-radius:var(--radius-sm);padding:10px 22px;font-weight:600;cursor:pointer;width:fit-content;transition:transform .35s var(--ease-spring),background .18s,box-shadow .35s var(--ease-spring)}
+button:hover,[type=submit]:hover{background:var(--c-primary-d);transform:translateY(-2px);box-shadow:0 4px 12px rgba(99,102,241,.3)}
+button:active,[type=submit]:active{transform:translateY(0);box-shadow:none}
+button.secondary{background:#f3f4f6;color:#374151;border:1px solid #d1d5db}
+button.secondary:hover{background:#e5e7eb;transform:none;box-shadow:none}
+button.danger{background:var(--c-danger)}
+button.danger:hover{background:#b91c1c}
+.muted{color:var(--c-muted);font-size:.85rem;text-wrap:pretty}
+.stat{background:var(--c-surface);border:1px solid var(--c-border);border-radius:var(--radius-md);padding:20px;box-shadow:var(--shadow-sm);transition:transform .4s var(--ease-spring),box-shadow .4s var(--ease-spring)}
+.stat:hover{transform:translateY(-3px);box-shadow:var(--shadow-md)}
+.stat .v{font-size:1.8rem;font-weight:800;color:var(--c-primary);line-height:1}
+.stat .l{font-size:.8rem;color:var(--c-muted);margin-top:6px;text-wrap:balance}
+@media(max-width:640px){table{min-width:480px}.table-wrap{overflow-x:auto}}
+
+/* ━━━ Scroll-driven Animations ━━━ */
+@keyframes fade-in-up{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:translateY(0)}}
+@keyframes fade-in-left{from{opacity:0;transform:translateX(-24px)}to{opacity:1;transform:translateX(0)}}
+@keyframes scale-in{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
+.scroll-fade{animation:fade-in-up linear both;animation-timeline:view();animation-range:entry 0% entry 35%}
+.scroll-left{animation:fade-in-left linear both;animation-timeline:view();animation-range:entry 0% entry 35%}
+.scroll-scale{animation:scale-in linear both;animation-timeline:view();animation-range:entry 0% entry 30%}
+.card{animation:fade-in-up linear both;animation-timeline:view();animation-range:entry 0% entry 30%}
+.stat{animation:scale-in linear both;animation-timeline:view();animation-range:entry 0% entry 25%}
+
+/* ━━━ View Transitions ━━━ */
+@view-transition{navigation:auto}
+::view-transition-old(root){animation:.28s cubic-bezier(.4,0,1,1) both vt-slide-out}
+::view-transition-new(root){animation:.3s cubic-bezier(0,0,.2,1) both vt-slide-in}
+@keyframes vt-slide-out{to{opacity:0;transform:translateX(-18px) scale(.98)}}
+@keyframes vt-slide-in{from{opacity:0;transform:translateX(18px) scale(.98)}}
+::view-transition-group(hero){animation-duration:.5s}
+
+/* ━━━ Anchor Positioning ━━━ */
+.tooltip-wrap{position:relative;display:inline-block}
+.tooltip-trigger{anchor-name:--tip}
+.tooltip{
+  position:absolute;
+  position-anchor:--tip;
+  top:anchor(bottom);left:anchor(center);
+  translate:-50% 8px;
+  background:#1e2433;color:#e2e8f0;font-size:.78rem;padding:6px 12px;
+  border-radius:6px;white-space:nowrap;pointer-events:none;
+  opacity:0;transform:translateY(-4px);
+  transition:opacity .18s,transform .18s var(--ease-spring);
+  box-shadow:0 4px 16px rgba(0,0,0,.25);z-index:200;
+}
+.tooltip-wrap:has(.tooltip-trigger:hover) .tooltip,
+.tooltip-wrap:has(.tooltip-trigger:focus) .tooltip{opacity:1;transform:translateY(0)}
+
+/* ━━━ @starting-style — 플래시 없는 진입 애니메이션 ━━━ */
+.card{transition:opacity .4s,transform .4s var(--ease-spring),box-shadow .3s}
+@starting-style{
+  .card{opacity:0;transform:translateY(14px)}
+}
+dialog{transition:opacity .3s,transform .3s var(--ease-spring),display .3s allow-discrete}
+dialog[open]{opacity:1;transform:scale(1) translateY(0)}
+@starting-style{
+  dialog[open]{opacity:0;transform:scale(.94) translateY(-12px)}
+}
+.badge{transition:opacity .25s,transform .25s var(--ease-spring)}
+@starting-style{
+  .badge{opacity:0;transform:scale(.7)}
+}
+.stat{transition:opacity .4s,transform .4s var(--ease-spring),box-shadow .3s}
+@starting-style{
+  .stat{opacity:0;transform:scale(.9)}
+}
+
+/* ━━━ @scope — 컴포넌트 CSS 격리 ━━━ */
+@scope (.card){
+  :scope{position:relative}
+  p{color:var(--c-text);line-height:1.6;margin:6px 0}
+  a{color:var(--c-primary);font-weight:500}
+  h3{font-size:1rem;font-weight:700;margin-bottom:10px;text-wrap:balance}
+  code{background:oklch(from var(--c-primary) 0.95 0.03 h);color:var(--c-primary-d);padding:2px 6px;border-radius:4px;font-size:.85em}
+}
+@scope (.table-wrap){
+  th{background:oklch(from var(--c-bg) calc(l - 0.03) c h)}
+  td{color:var(--c-text)}
+  tr:hover td{background:oklch(from var(--c-primary) 0.96 0.03 h)}
+}
+@scope (form){
+  :scope{gap:14px}
+  label{color:var(--c-text);font-weight:600}
+  input,select,textarea{background:var(--c-surface);color:var(--c-text);border-color:var(--c-border)}
+}
+/* FL-Front 자동 생성 — 직접 수정 금지 */ .layout_nav__9b42{background:#6366f1;padding:0 24px;display:flex;align-items:center;gap:4px;} .layout_wrap__5aaf{max-width:960px;margin-left:auto;margin-right:auto;padding:32px 24px;} .layout_foot__a6f2{text-align:center;padding:32px;color:#9ca3af;font-size:.8rem;border-top:1px solid #e5e7eb;margin-top:48px;} .nav_brand__c420{color:white;font-weight:700;font-size:1.1rem;margin-right:16px;text-decoration:none;} .nav_link_base__8b84{color:white;text-decoration:none;padding:12px 16px;display:block;} .global_style__f39f{background:#f9fafb;color:#111;}</style>")
+
+; 다크모드 토글 — localStorage 기반 영구 저장
+(define DARK-MODE-SCRIPT
+  "<script>(function(){
+var root=document.documentElement;
+var btn=document.getElementById('dark-btn');
+var DARK='fl-dark';
+function apply(dark){
+  root.style.colorScheme=dark?'dark':'light';
+  if(btn){btn.textContent=dark?'☀️':'🌙';btn.style.color=dark?'#fbbf24':'#94a3b8';}
+}
+apply(localStorage.getItem(DARK)==='1');
+if(btn){btn.addEventListener('click',function(){
+  var next=root.style.colorScheme!=='dark';
+  localStorage.setItem(DARK,next?'1':'0');
+  apply(next);
+});}
+})()</script>")
+
+; HMR 클라이언트 스크립트
+(define HMR-SCRIPT
+  "<script>(function(){var es=new EventSource('http://'+location.hostname+':40851/~hmr');es.onmessage=function(e){if(e.data==='reload')location.reload();};es.onerror=function(){setTimeout(function(){es.close();},5000);};})()</script>")
+
+; 브라우저 에러 수집 (개발: 40851/~errors, 프로덕션: /api/errors)
+; v0.2.1: 프로덕션 에러 리포팅 추가
+(define ERROR-COLLECTOR
+  "<script>(function(){
+var isDev=location.hostname==='localhost' || location.hostname==='127.0.0.1';
+var EVs=[
+  isDev ? 'http://'+location.hostname+':40851/~errors' : null,
+  '/api/errors'
+].filter(function(u){return u;});
+
+function send(type,msg,src,line,stack){
+  var payload={type:type,message:String(msg),source:src,line:line,stack:String(stack||''),url:location.href};
+  EVs.forEach(function(url){
+    fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).catch(function(){});
+  });
+}
+
+window.onerror=function(m,s,l,c,e){send('error',m,s,l,c,e&&e.stack);return false;};
+window.addEventListener('unhandledrejection',function(e){send('promise',e.reason&&e.reason.message||String(e.reason),'',0,0,e.reason&&e.reason.stack);});
+var _ce=console.error.bind(console);
+console.error=function(){_ce.apply(console,arguments);send('console',Array.from(arguments).join(' '),'',0,0,'');};
+})()</script>")
+
+; 성능 모니터링 스크립트 — 서킷 브레이커 탑재 (dec-009)
+; v0.3.0: 서킷 브레이커(timeout 500ms, 3회 실패→OPEN 30초)
+(define PERFORMANCE-MONITOR
+  "<script>(function(){
+var perfStart=performance.now();
+var apiCallStart={};
+var routeTransitionStart=null;
+
+// ── 서킷 브레이커 (dec-009) ──────────────────────────────────
+var CB={
+  state:'closed',      // closed | open | half-open
+  failures:0,
+  FAIL_THRESHOLD:3,
+  TIMEOUT_MS:500,
+  RESET_MS:30000,
+  openedAt:null
+};
+
+function cbSend(payload){
+  if(CB.state==='open'){
+    var elapsed=Date.now()-CB.openedAt;
+    if(elapsed>CB.RESET_MS){
+      CB.state='half-open';
+      console.log('[circuit] half-open — 재시도');
+    } else {
+      return; // 차단
+    }
+  }
+  var ctrl=new AbortController();
+  var timer=setTimeout(function(){ctrl.abort();},CB.TIMEOUT_MS);
+  fetch('/api/metrics',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload),
+    signal:ctrl.signal
+  }).then(function(){
+    clearTimeout(timer);
+    if(CB.state==='half-open'){
+      CB.state='closed'; CB.failures=0;
+      console.log('[circuit] closed — 복구');
+    }
+  }).catch(function(e){
+    clearTimeout(timer);
+    CB.failures++;
+    if(CB.failures>=CB.FAIL_THRESHOLD&&CB.state!=='open'){
+      CB.state='open'; CB.openedAt=Date.now();
+      console.warn('[circuit] open — 모니터링 일시 중단 (30s)');
+    } else if(CB.state==='half-open'){
+      CB.state='open'; CB.openedAt=Date.now();
+    }
+  });
+}
+// ─────────────────────────────────────────────────────────────
+
+// 1️⃣  페이지 로드 시간
+window.addEventListener('load',function(){
+  var loadTime=performance.now()-perfStart;
+  cbSend({metric:'page-load',value:Math.round(loadTime),unit:'ms'});
+});
+
+// 2️⃣  API 응답 시간 추적 (모니터링 자신 제외)
+var origFetch=window.fetch;
+window.fetch=function(){
+  var args=Array.from(arguments);
+  var url=String(args[0]||'');
+  if(url.indexOf('/api/metrics')===0) return origFetch.apply(this,args);
+  var callId=Math.random().toString(36);
+  apiCallStart[callId]=performance.now();
+  return origFetch.apply(this,args).then(function(r){
+    var elapsed=Math.round(performance.now()-apiCallStart[callId]);
+    cbSend({metric:'api-call',value:elapsed,unit:'ms',endpoint:url.split('?')[0]});
+    return r;
+  }).catch(function(e){
+    var elapsed=Math.round(performance.now()-apiCallStart[callId]);
+    cbSend({metric:'api-error',value:elapsed,unit:'ms',error:String(e)});
+    throw e;
+  });
+};
+
+// 3️⃣  라우트 전환 시간 (SPA 네비게이션)
+var origPushState=history.pushState;
+history.pushState=function(){
+  if(routeTransitionStart!==null){
+    var elapsed=Math.round(performance.now()-routeTransitionStart);
+    cbSend({metric:'route-transition',value:elapsed,unit:'ms',href:location.pathname});
+    routeTransitionStart=null;
+  }
+  return origPushState.apply(this,arguments);
+};
+
+// SPA 라우트 시작 감지
+document.addEventListener('click',function(e){
+  var a=e.target.closest('[data-spa]');
+  if(a){routeTransitionStart=performance.now();}
+});
+
+// 4️⃣  Long Task 감지 (Performance Observer)
+if(window.PerformanceObserver){
+  try{
+    var longTaskObs=new PerformanceObserver(function(list){
+      list.getEntries().forEach(function(entry){
+        if(entry.duration>50){
+          cbSend({metric:'long-task',value:Math.round(entry.duration),unit:'ms'});
+        }
+      });
+    });
+    longTaskObs.observe({entryTypes:['longtask']});
+  }catch(e){}
+}
+
+// 5️⃣  메모리 모니터링 (5초마다)
+if(performance.memory){
+  setInterval(function(){
+    var used=Math.round(performance.memory.usedJSHeapSize/1048576);
+    cbSend({metric:'memory',value:used,unit:'MB'});
+  },5000);
+}
+})()</script>")
+
+; SPA 클라이언트 라우터 — View Transitions API 적용
+(define SPA-ROUTER
+  "<script>(function(){
+function doNav(href){
+  return fetch(href,{headers:{'X-SPA':'1'}})
+    .then(function(r){return r.text();})
+    .then(function(html){
+      var doc=new DOMParser().parseFromString(html,'text/html');
+      var nw=doc.querySelector('[class*=\"layout_wrap\"]');
+      var cw=document.querySelector('[class*=\"layout_wrap\"]');
+      if(nw&&cw)cw.innerHTML=nw.innerHTML;
+      doc.querySelectorAll('script:not([src])').forEach(function(s){
+        if(s.textContent.indexOf('_fl.')>-1){try{eval(s.textContent);}catch(e){}}
+      });
+      if(window._fl)window._fl.dispatch('route',href);
+      history.pushState({href:href},'',href);
+      window.scrollTo(0,0);
+    })
+    .catch(function(){location.href=href;});
+}
+function spa(href){
+  if(document.startViewTransition){
+    document.startViewTransition(function(){return doNav(href);});
+  }else{
+    doNav(href);
+  }
+}
+document.addEventListener('click',function(e){
+  var a=e.target.closest('[data-spa]');
+  if(!a)return;
+  e.preventDefault();
+  spa(a.getAttribute('href'));
+});
+window.addEventListener('popstate',function(e){
+  var href=e.state&&e.state.href?e.state.href:location.pathname;
+  spa(href);
+});
+})()</script>")
+
+; ── SEO meta 태그 생성 ──
+; 사용: (seo-tags {:title "제목" :desc "설명" :image "/og.png" :type "article"})
+(defn seo-tags [m]
+  (let [title  (if (= (get m "title") nil) "" (str (get m "title")))
+        desc   (if (= (get m "desc") nil) "" (str (get m "desc")))
+        image  (get m "image")
+        type   (if (= (get m "type") nil) "website" (str (get m "type")))
+        url    (if (= (get m "url") nil) "" (str (get m "url")))]
+    (str
+      (h! "meta" {:name "description" :content desc})
+      (h! "meta" {:property "og:title" :content title})
+      (h! "meta" {:property "og:description" :content desc})
+      (h! "meta" {:property "og:type" :content type})
+      (if (= image nil) "" (h! "meta" {:property "og:image" :content (str image)}))
+      (if (= url "") "" (h! "meta" {:property "og:url" :content url}))
+      (h! "meta" {:name "twitter:card" :content "summary_large_image"})
+      (h! "meta" {:name "twitter:title" :content title})
+      (h! "meta" {:name "twitter:description" :content desc})
+      (if (= image nil) "" (h! "meta" {:name "twitter:image" :content (str image)})))))
+
+; 공통 레이아웃 → HTML 문자열 (meta-str: seo-tags 결과 또는 nil)
+(defn layout-core [title content req meta-str]
+  (let [path (server-req-path req)]
+    (str
+      "<!DOCTYPE html>"
+      (h "html" {:lang "ko"}
+        (str
+          (h "head" {}
+            (str
+              (h! "meta" {:charset "utf-8"})
+              (h! "meta" {:name "viewport" :content "width=device-width,initial-scale=1"})
+              (h "title" {} (str title " — FreeLang Front"))
+              (if (= meta-str nil) "" meta-str)
+              GLOBAL-CSS))
+          (h "body" {}
+            (str
+              (h "nav" {:class layout_nav}
+                (str
+                  (h "a" {:href "/" :class nav-brand} "FL Front")
+                  (nav-link "/" "홈" path)
+                  (nav-link "/dashboard" "대시보드" path)
+                  (nav-link "/counter" "카운터" path)
+                  (nav-link "/contact" "문의" path)
+                  (nav-link "/styled" "스타일" path)
+                  (nav-link "/todo" "To-do" path)
+                  (nav-link "/notes" "Notes" path)
+                  (nav-link "/about" "About" path)
+                  (h "a" {:href "/logout" :class nav-link-base :style "opacity:.8;margin-left:auto"} "로그아웃")
+                  (h "button" {:id "dark-btn" :title "다크모드" :style "background:none;border:1px solid rgba(255,255,255,.2);color:#94a3b8;border-radius:6px;padding:5px 10px;font-size:.85rem;cursor:pointer;margin-left:8px;transition:all .15s;flex-shrink:0"} "🌙")))
+              (h "div" {:class layout_wrap} content)
+              (h "footer" {:class layout_foot} "FreeLang Front v0.1 · npm install 0개 · SSR · Island")
+              ERROR-COLLECTOR
+              PERFORMANCE-MONITOR
+              SPA-ROUTER
+              DARK-MODE-SCRIPT
+              HMR-SCRIPT)))))))
+
+; layout — 기존 호환 유지
+(defn layout [title content req]
+  (layout-core title content req nil))
+
+; layout-html — server-html + DEV CSP
+(defn layout-html [title content req]
+  (server_header
+    (server-html (layout title content req))
+    "Content-Security-Policy" DEV-CSP))
+
+; layout-html-seo — SEO meta 포함 버전
+; 사용: (layout-html-seo "제목" content req {:title "..." :desc "..." :image "/og.png"})
+(defn layout-html-seo [title content req seo-opts]
+  (server_header
+    (server-html (layout-core title content req (seo-tags seo-opts)))
+    "Content-Security-Policy" DEV-CSP))
+
+; ── _db.flx ──
+; pages/_db.flx — SQLite DB 연결 헬퍼
+; DB 설정 — data/app.db
+(define DB {:type "sqlite" :path "data/app.db"})
+
+; 마이그레이션 — 서버 시작 시 자동 실행
+(defn db-migrate []
+  (db-exec DB "CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+  )")
+  (db-exec DB "CREATE TABLE IF NOT EXISTS stats (
+    id INTEGER PRIMARY KEY,
+    users INTEGER DEFAULT 0,
+    revenue INTEGER DEFAULT 0,
+    orders INTEGER DEFAULT 0,
+    updated_at TEXT DEFAULT (datetime('now'))
+  )")
+  (db-exec DB "CREATE TABLE IF NOT EXISTS monthly_stats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,
+    value INTEGER NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+  )")
+  ; 초기 데이터 없으면 삽입
+  (let [existing (db-query DB "SELECT id FROM stats LIMIT 1" [])]
+    (if (= (length existing) 0)
+      (do
+        (db-exec DB "INSERT INTO stats (id, users, revenue, orders) VALUES (1, 1247, 23450000, 892)" [])
+        (db-exec DB "INSERT INTO monthly_stats (label, value) VALUES ('1월', 1200)" [])
+        (db-exec DB "INSERT INTO monthly_stats (label, value) VALUES ('2월', 1800)" [])
+        (db-exec DB "INSERT INTO monthly_stats (label, value) VALUES ('3월', 2100)" [])
+        (db-exec DB "INSERT INTO monthly_stats (label, value) VALUES ('4월', 1700)" [])
+        (db-exec DB "INSERT INTO monthly_stats (label, value) VALUES ('5월', 2400)" [])
+        (db-exec DB "INSERT INTO monthly_stats (label, value) VALUES ('6월', 2800)" []))
+      nil)))
+
+; DB에서 대시보드 통계 조회
+(defn db-fetch-stats []
+  (let [rows    (db-query DB "SELECT * FROM stats WHERE id = 1" [])
+        monthly (db-query DB "SELECT label, value FROM monthly_stats ORDER BY id" [])
+        weekly  [{:label "월" :value 320}
+                 {:label "화" :value 410}
+                 {:label "수" :value 290}
+                 {:label "목" :value 500}
+                 {:label "금" :value 460}
+                 {:label "토" :value 230}
+                 {:label "일" :value 180}]]
+    (if (= (length rows) 0)
+      {:users 0 :revenue 0 :orders 0 :monthly [] :weekly weekly}
+      (let [row (first rows)]
+        {:users   (get row "users")
+         :revenue (get row "revenue")
+         :orders  (get row "orders")
+          ; SQLite string key → keyword key 변환 (chart-bar 호환)
+         :monthly (map (fn [r] {:label (get r "label") :value (get r "value")}) monthly)
+         :weekly  weekly}))))
+
+; 마이그레이션 즉시 실행
+(db-migrate)
+
+; ── _auth.flx ──
+; pages/_auth.flx — 쿠키 세션 인증 헬퍼
+; 데모 계정: admin / admin123
+
+(define COOKIE_NAME "fl_session")
+(define DEMO_USER "admin")
+(define DEMO_PASS "admin123")
+
+; 쿠키에서 세션 ID 읽기
+(defn auth-session-id [req]
+  (server-req-cookie req COOKIE_NAME))
+
+; 세션 유효성 검사 → username 또는 nil
+(defn auth-check [req]
+  (let [sid (auth-session-id req)]
+    (if sid
+      (let [rows (db-query DB "SELECT username FROM sessions WHERE id = ?" [sid])]
+        (if (> (length rows) 0)
+          (get (first rows) "username")
+          nil))
+      nil)))
+
+; 로그인 → 세션 생성 + 쿠키 문자열 반환 (실패 시 nil)
+(defn auth-login [username password]
+  (if (and (= username DEMO_USER) (= password DEMO_PASS))
+    (let [sid (uuid)]
+      (db-exec DB "INSERT INTO sessions (id, username) VALUES (?, ?)" [sid username])
+      (server-set-cookie COOKIE_NAME sid {:max_age 86400 :secure false}))
+    nil))
+
+; 로그아웃 → 세션 삭제 + 만료 쿠키 문자열 반환
+(defn auth-logout [req]
+  (let [sid (auth-session-id req)]
+    (if sid
+      (db-exec DB "DELETE FROM sessions WHERE id = ?" [sid])
+      nil)
+    (server-set-cookie COOKIE_NAME "" {:max_age 0 :secure false})))
+
+; 인증 필요 라우트 가드 — 미인증 시 /login redirect
+(defn auth-required [req handler]
+  (let [user (auth-check req)]
+    (if user
+      (handler user)
+      (server-redirect "/login"))))
+
+; ── _error.flx ──
+; pages/_error.flx — 에러 페이지 헬퍼
+; (page-404 req) → server-html 404 응답
+; (page-500 msg req) → server-html 500 응답
+
+(defn page-404 [req]
+  (server-status 404
+    (layout "404 — 페이지를 찾을 수 없음" (str
+      "<div style='text-align:center;padding:48px 0'>"
+      "<div style='font-size:5rem;margin-bottom:16px'>🔍</div>"
+      "<h2 style='font-size:2rem;font-weight:800;color:#111;margin:0 0 12px'>404</h2>"
+      "<p style='color:#6b7280;font-size:1.1rem;margin:0 0 32px'>페이지를 찾을 수 없습니다</p>"
+      "<a href='/' style='background:#6366f1;color:white;border-radius:8px;"
+      "padding:12px 28px;font-weight:600;text-decoration:none'>← 홈으로</a>"
+      "</div>") req)))
+
+(defn page-500 [msg req]
+  (server-status 500
+    (layout "500 — 서버 오류" (str
+      "<div style='text-align:center;padding:48px 0'>"
+      "<div style='font-size:5rem;margin-bottom:16px'>💥</div>"
+      "<h2 style='font-size:2rem;font-weight:800;color:#111;margin:0 0 12px'>500</h2>"
+      "<p style='color:#6b7280;font-size:1.1rem;margin:0 0 8px'>서버에서 오류가 발생했습니다</p>"
+      "<p style='color:#9ca3af;font-size:.85rem;font-family:monospace;margin:0 0 32px'>" msg "</p>"
+      "<a href='/' style='background:#6366f1;color:white;border-radius:8px;"
+      "padding:12px 28px;font-weight:600;text-decoration:none'>← 홈으로</a>"
+      "</div>") req)))
+
+; 와일드카드 핸들러 — 등록되지 않은 모든 경로
+(defn not-found-handler [req]
+  (page-404 req))
+
+; ── _charts.flx ──
+; pages/_charts.flx — SVG 차트 DSL 헬퍼
+; (chart-bar data w h) : [{:label "A" :value 40} ...] → SVG 문자열
+; (chart-line data w h): [{:label "A" :value 40} ...] → SVG 문자열
+
+; 막대 차트
+(defn chart-bar [data w h]
+  (let [n       (length data)
+        pad     40
+        inner-w (- w (* pad 2))
+        inner-h (- h (* pad 2))
+        values  (map (fn [d] (get d :value)) data)
+        max-v   (reduce (fn [a b] (if (> a b) a b)) 1 values)
+        bar-w   (- (/ inner-w n) 6)]
+    (str
+      "<svg viewBox='0 0 " w " " h "' xmlns='http://www.w3.org/2000/svg' style='width:100%;height:auto'>"
+      "<line x1='" pad "' y1='" pad "' x2='" pad "' y2='" (+ pad inner-h) "' stroke='#e5e7eb' stroke-width='1'/>"
+      "<line x1='" pad "' y1='" (+ pad inner-h) "' x2='" (+ pad inner-w) "' y2='" (+ pad inner-h) "' stroke='#e5e7eb' stroke-width='1'/>"
+      (reduce str ""
+        (map-indexed
+          (fn [i d]
+            (let [val   (get d :value)
+                  label (get d :label)
+                  bar-h (round (* inner-h (/ val max-v)))
+                  x     (+ pad (* i (+ bar-w 6)))
+                  y     (+ pad (- inner-h bar-h))]
+              (str
+                "<rect x='" x "' y='" y "' width='" bar-w "' height='" bar-h
+                "' fill='#6366f1' rx='3' opacity='0.85'/>"
+                "<text x='" (+ x (/ bar-w 2)) "' y='" (+ (+ pad inner-h) 14)
+                "' text-anchor='middle' font-size='11' fill='#6b7280'>" label "</text>"
+                "<text x='" (+ x (/ bar-w 2)) "' y='" (- y 4)
+                "' text-anchor='middle' font-size='10' fill='#374151'>" val "</text>")))
+          data))
+      "</svg>")))
+
+; 선 차트
+(defn chart-line [data w h]
+  (let [n       (length data)
+        pad     40
+        inner-w (- w (* pad 2))
+        inner-h (- h (* pad 2))
+        values  (map (fn [d] (get d :value)) data)
+        max-v   (reduce (fn [a b] (if (> a b) a b)) 1 values)
+        min-v   (reduce (fn [a b] (if (< a b) a b)) max-v values)
+        range-v (if (= max-v min-v) 1 (- max-v min-v))
+        step-x  (if (= n 1) inner-w (/ inner-w (- n 1)))
+        ; 포인트 좌표 계산
+        points  (map-indexed
+                  (fn [i d]
+                    (let [val (get d :value)
+                          cx  (+ pad (* i step-x))
+                          cy  (+ pad (- inner-h (* inner-h (/ (- val min-v) range-v))))]
+                      (str cx "," cy)))
+                  data)]
+    (str
+      "<svg viewBox='0 0 " w " " h "' xmlns='http://www.w3.org/2000/svg' style='width:100%;height:auto'>"
+      "<line x1='" pad "' y1='" pad "' x2='" pad "' y2='" (+ pad inner-h) "' stroke='#e5e7eb' stroke-width='1'/>"
+      "<line x1='" pad "' y1='" (+ pad inner-h) "' x2='" (+ pad inner-w) "' y2='" (+ pad inner-h) "' stroke='#e5e7eb' stroke-width='1'/>"
+      ; 그라데이션 영역 (fill)
+      "<defs><linearGradient id='grad' x1='0' y1='0' x2='0' y2='1'>"
+      "<stop offset='0%' stop-color='#6366f1' stop-opacity='0.2'/>"
+      "<stop offset='100%' stop-color='#6366f1' stop-opacity='0'/>"
+      "</linearGradient></defs>"
+      "<polyline points='"
+      (reduce str "" (map (fn [p] (str p " ")) points))
+      "' fill='none' stroke='#6366f1' stroke-width='2.5' stroke-linejoin='round'/>"
+      ; 데이터 포인트 + 레이블
+      (reduce str ""
+        (map-indexed
+          (fn [i d]
+            (let [val   (get d :value)
+                  label (get d :label)
+                  cx    (+ pad (* i step-x))
+                  cy    (+ pad (- inner-h (* inner-h (/ (- val min-v) range-v))))]
+              (str
+                "<circle cx='" cx "' cy='" cy "' r='4' fill='#6366f1'/>"
+                "<text x='" cx "' y='" (+ (+ pad inner-h) 14)
+                "' text-anchor='middle' font-size='11' fill='#6b7280'>" label "</text>"
+                "<text x='" cx "' y='" (- cy 8)
+                "' text-anchor='middle' font-size='10' fill='#374151'>" val "</text>")))
+          data))
+      "</svg>")))
+
+; ── pages/api/search.flx ──
+; pages/api/search.flx — GET /api/search?q=&site=
+
+; ── inlined: db.fl ──
+; db.fl — flsc SQLite 스키마 + CRUD
+
+(define FLSC_DB {:type "sqlite" :path "data/flsc.db"})
+; FLSC_DB — _db.flx의 DB 변수와 충돌 방지를 위해 별도 이름 사용
+
+; ── 마이그레이션 ───────────────────────────────────────────
+
+(defn db-migrate []
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS sites (
+    id           TEXT PRIMARY KEY,
+    domain       TEXT NOT NULL,
+    name         TEXT,
+    verified     INTEGER DEFAULT 0,
+    verify_token TEXT,
+    created_at   TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS crawl_queue (
+    id         TEXT PRIMARY KEY,
+    site_id    TEXT NOT NULL,
+    url        TEXT NOT NULL,
+    depth      INTEGER DEFAULT 0,
+    status     TEXT DEFAULT 'pending',
+    created_at TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS pages (
+    id          TEXT PRIMARY KEY,
+    site_id     TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    title       TEXT,
+    description TEXT,
+    h1          TEXT,
+    body_text   TEXT,
+    status_code INTEGER,
+    crawled_at  TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE UNIQUE INDEX IF NOT EXISTS idx_pages_url ON pages(url)" [])
+  (println "[INFO] flsc FLSC_DB migrated"))
+
+; ── ID 생성 ────────────────────────────────────────────────
+
+(defn flsc-id [$prefix]
+  (str $prefix "_" (rand-int 100000 999999)))
+
+; ── 사이트 CRUD ────────────────────────────────────────────
+
+(defn site-add [$domain $name]
+  (let [$id    (flsc-id "site")
+        $token (flsc-id "tok")]
+    (db-exec FLSC_DB "INSERT INTO sites (id, domain, name, verify_token) VALUES (?, ?, ?, ?)"
+             [$id $domain (or $name $domain) $token])
+    {"id" $id "domain" $domain "name" (or $name $domain) "verify_token" $token}))
+
+(defn site-list []
+  (db-query FLSC_DB "SELECT * FROM sites ORDER BY created_at DESC" []))
+
+(defn site-get [$id]
+  (let [$rows (db-query FLSC_DB "SELECT * FROM sites WHERE id = ?" [$id])]
+    (if (> (length $rows) 0) (first $rows) nil)))
+
+(defn site-delete [$id]
+  (db-exec FLSC_DB "DELETE FROM pages WHERE site_id = ?" [$id])
+  (db-exec FLSC_DB "DELETE FROM crawl_queue WHERE site_id = ?" [$id])
+  (db-exec FLSC_DB "DELETE FROM sites WHERE id = ?" [$id])
+  true)
+
+(defn site-stats [$id]
+  (let [$pages   (db-query FLSC_DB "SELECT COUNT(*) as cnt FROM pages WHERE site_id = ?" [$id])
+        $pending (db-query FLSC_DB "SELECT COUNT(*) as cnt FROM crawl_queue WHERE site_id = ? AND status = 'pending'" [$id])
+        $done    (db-query FLSC_DB "SELECT COUNT(*) as cnt FROM crawl_queue WHERE site_id = ? AND status = 'done'" [$id])
+        $errors  (db-query FLSC_DB "SELECT COUNT(*) as cnt FROM crawl_queue WHERE site_id = ? AND status = 'error'" [$id])]
+    {"indexed"  (get (first $pages)   "cnt")
+     "pending"  (get (first $pending) "cnt")
+     "crawled"  (get (first $done)    "cnt")
+     "errors"   (get (first $errors)  "cnt")}))
+
+; ── 페이지 CRUD ────────────────────────────────────────────
+
+(defn page-save [$site-id $url $title $desc $h1 $body $status]
+  (let [$id (flsc-id "page")]
+    (try
+      (db-exec FLSC_DB "INSERT INTO pages (id, site_id, url, title, description, h1, body_text, status_code)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+               [$id $site-id $url $title $desc $h1 $body $status])
+      (catch $e
+        (db-exec FLSC_DB "UPDATE pages SET title=?, description=?, h1=?, body_text=?, status_code=?, crawled_at=datetime('now')
+                     WHERE url=?"
+                 [$title $desc $h1 $body $status $url])))
+    true))
+
+(defn page-search [$query $site-id]
+  (let [$like (str "%" $query "%")]
+    (if (or (not $site-id) (= $site-id ""))
+      (db-query FLSC_DB "SELECT p.*, s.domain FROM pages p JOIN sites s ON p.site_id=s.id
+                    WHERE p.title LIKE ? OR p.body_text LIKE ?
+                    ORDER BY p.crawled_at DESC LIMIT 20"
+               [$like $like])
+      (db-query FLSC_DB "SELECT p.*, s.domain FROM pages p JOIN sites s ON p.site_id=s.id
+                    WHERE p.site_id=? AND (p.title LIKE ? OR p.body_text LIKE ?)
+                    ORDER BY p.crawled_at DESC LIMIT 20"
+               [$site-id $like $like]))))
+
+(defn page-list-by-site [$site-id]
+  (db-query FLSC_DB "SELECT id, url, title, status_code, crawled_at FROM pages WHERE site_id=? ORDER BY crawled_at DESC LIMIT 50"
+            [$site-id]))
+
+; ── 크롤 큐 ───────────────────────────────────────────────
+
+(defn queue-add [$site-id $url $depth]
+  (let [$exists (db-query FLSC_DB "SELECT id FROM crawl_queue WHERE site_id=? AND url=?" [$site-id $url])]
+    (if (= (length $exists) 0)
+      (do
+        (db-exec FLSC_DB "INSERT INTO crawl_queue (id, site_id, url, depth) VALUES (?, ?, ?, ?)"
+                 [(flsc-id "q") $site-id $url $depth])
+        true)
+      false)))
+
+(defn queue-next [$site-id]
+  (let [$rows (db-query FLSC_DB "SELECT * FROM crawl_queue WHERE site_id=? AND status='pending' ORDER BY depth ASC LIMIT 1"
+                        [$site-id])]
+    (if (> (length $rows) 0) (first $rows) nil)))
+
+(defn queue-done [$id]
+  (db-exec FLSC_DB "UPDATE crawl_queue SET status='done' WHERE id=?" [$id])
+  true)
+
+(defn queue-error [$id]
+  (db-exec FLSC_DB "UPDATE crawl_queue SET status='error' WHERE id=?" [$id])
+  true)
+
+(defn queue-reset [$site-id]
+  (db-exec FLSC_DB "DELETE FROM crawl_queue WHERE site_id=?" [$site-id])
+  true)
+
+; 초기화
+(db-migrate)
+; ── end: db.fl ──
+
+(defn page_api_search__inner [req]
+  (try
+    (let [$q    (str-trim (or (get (get $req "query") "q") ""))
+          $site (or (get (get $req "query") "site") "")]
+      (if (= $q "")
+        (server-json {"error" "q 파라미터 필수"} 400)
+        (let [$results (page-search $q $site)]
+          (server-json {"ok" true "query" $q "total" (length $results) "results" $results} 200))))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_search [req]
+  (try (page_api_search__inner req)
+    (catch $err (dev-error-page "/api/search" (str $err)))))
+
+; ── pages/api/sites/[id]/crawl.flx ──
+; pages/api/sites/[id]/crawl.flx — POST /api/sites/:id/crawl
+
+; (load already inlined)
+; ── inlined: indexer.fl ──
+; indexer.fl — HTML 파싱 + 색인 저장
+
+; ── HTML 파서 헬퍼 ─────────────────────────────────────────
+
+(defn idx-between [$text $open $close]
+  (let [$idx (str-index-of $text $open)]
+    (if (< $idx 0)
+      ""
+      (let [$start (+ $idx (length $open))
+            $rest  (str-slice $text $start (length $text))
+            $idx2  (str-index-of $rest $close)]
+        (if (< $idx2 0) "" (str-trim (str-slice $rest 0 $idx2)))))))
+
+(defn idx-attr [$tag $attr]
+  (let [$pat (str $attr "=\"")]
+    (let [$idx (str-index-of $tag $pat)]
+      (if (< $idx 0)
+        (let [$pat2 (str $attr "='")]
+          (let [$idx2 (str-index-of $tag $pat2)]
+            (if (< $idx2 0) ""
+              (let [$s2 (+ $idx2 (length $pat2))
+                    $r2 (str-slice $tag $s2 (length $tag))
+                    $e2 (str-index-of $r2 "'")]
+                (if (< $e2 0) "" (str-slice $r2 0 $e2))))))
+        (let [$start (+ $idx (length $pat))
+              $rest  (str-slice $tag $start (length $tag))
+              $end   (str-index-of $rest "\"")]
+          (if (< $end 0) "" (str-slice $rest 0 $end)))))))
+
+; HTML 태그 제거 → 순수 텍스트 (간단 버전)
+(defn strip-tags [$html]
+  (let [$parts (str-split $html "<")]
+    (if (<= (length $parts) 1)
+      $html
+      (str-trim (str-join " "
+        (map (fn [$p]
+          (let [$idx (str-index-of $p ">")]
+            (if (< $idx 0) $p
+              (str-trim (str-slice $p (+ $idx 1) (length $p))))))
+          $parts))))))
+
+; ── 페이지 파싱 ────────────────────────────────────────────
+
+(defn parse-page [$html]
+  (let [$title (str-trim (idx-between $html "<title>" "</title>"))
+        $desc-tag (idx-between $html "name=\"description\"" ">")
+        $desc  (idx-attr (str "x" $desc-tag) "content")
+        $h1    (str-trim (strip-tags (idx-between $html "<h1" "</h1>")))
+        $body  (str-slice (strip-tags $html) 0 2000)]
+    {"title" $title "description" $desc "h1" $h1 "body" $body}))
+
+; ── 색인 저장 ──────────────────────────────────────────────
+
+(defn index-page [$site-id $url $html $status]
+  (try
+    (let [$parsed (parse-page $html)
+          $title  (get $parsed "title")
+          $desc   (get $parsed "description")
+          $h1     (get $parsed "h1")
+          $body   (get $parsed "body")]
+      (page-save $site-id $url $title $desc $h1 $body $status)
+      {"ok" true "title" $title "url" $url})
+    (catch $e
+      (println (str "[ERROR] index-page: " $e))
+      {"ok" false "error" (str $e)})))
+; ── end: indexer.fl ──
+; ── inlined: crawler.fl ──
+; crawler.fl — HTTP 크롤러 (URL 큐 기반, 동일 도메인)
+
+(define MAX_DEPTH 2)
+(define MAX_PAGES 20)
+
+; ── URL 헬퍼 ──────────────────────────────────────────────
+
+(defn url-origin [$url]
+  (let [$no-proto (if (str-starts-with $url "https://")
+                    (str-slice $url 8 (length $url))
+                    (if (str-starts-with $url "http://")
+                      (str-slice $url 7 (length $url))
+                      $url))
+        $slash (str-index-of $no-proto "/")]
+    (if (< $slash 0)
+      $url
+      (let [$host (str-slice $no-proto 0 $slash)
+            $proto (if (str-starts-with $url "https://") "https://" "http://")]
+        (str $proto $host)))))
+
+(defn same-domain? [$base-url $url]
+  (let [$base-origin (url-origin $base-url)]
+    (str-starts-with $url $base-origin)))
+
+(defn normalize-url [$base $href]
+  (cond
+    (str-starts-with $href "http://")  $href
+    (str-starts-with $href "https://") $href
+    (str-starts-with $href "//")       (str "http:" $href)
+    (str-starts-with $href "/")        (str (url-origin $base) $href)
+    (str-starts-with $href "#")        ""
+    (str-starts-with $href "mailto:")  ""
+    (str-starts-with $href "javascript:") ""
+    true
+      (let [$last-slash (str-index-of $base "/")]
+        (if (< $last-slash 0) (str $base "/" $href)
+          (str (str-slice $base 0 $last-slash) "/" $href)))))
+
+(defn clean-url [$url]
+  (let [$hash (str-index-of $url "#")]
+    (if (>= $hash 0) (str-slice $url 0 $hash) $url)))
+
+; ── 링크 추출 ──────────────────────────────────────────────
+
+(defn extract-hrefs [$html]
+  (let [$parts (str-split $html "href=")]
+    (if (<= (length $parts) 1)
+      []
+      (filter (fn [$u] (not (= $u "")))
+        (map (fn [$p]
+          (cond
+            (str-starts-with $p "\"")
+              (let [$rest (str-slice $p 1 (length $p))
+                    $end  (str-index-of $rest "\"")]
+                (if (< $end 0) "" (str-slice $rest 0 $end)))
+            (str-starts-with $p "'")
+              (let [$rest (str-slice $p 1 (length $p))
+                    $end  (str-index-of $rest "'")]
+                (if (< $end 0) "" (str-slice $rest 0 $end)))
+            true ""))
+          (rest $parts))))))
+
+(defn collect-links [$base-url $html]
+  (let [$hrefs (extract-hrefs $html)]
+    (filter (fn [$u] (and (not (= $u "")) (same-domain? $base-url $u)))
+      (map (fn [$h]
+        (clean-url (normalize-url $base-url $h)))
+        $hrefs))))
+
+; ── 페이지 크롤 ────────────────────────────────────────────
+
+(defn crawl-one [$site-id $q-id $url $depth]
+  (try
+    (let [$res  (http-get $url)
+          $s    (get $res "status")
+          $body (get $res "body")]
+      (do
+        (queue-done $q-id)
+        (index-page $site-id $url $body $s)
+        (if (and (= $s 200) (< $depth MAX_DEPTH))
+          (let [$links (collect-links $url $body)]
+            (do
+              (map (fn [$link] (queue-add $site-id $link (+ $depth 1))) $links)
+              (length $links)))
+          0)))
+    (catch $e
+      (queue-error $q-id)
+      (println (str "[WARN] crawl-one " $url ": " $e))
+      0)))
+
+; ── 사이트 크롤 (큐 소진까지 순환) ──────────────────────────
+
+(defn crawl-loop [$site-id $count $max]
+  (if (>= $count $max)
+    (println (str "[INFO] crawl limit reached: " $count))
+    (let [$next (queue-next $site-id)]
+      (if (not $next)
+        (println (str "[INFO] crawl complete: " $count " pages"))
+        (do
+          (crawl-one $site-id (get $next "id") (get $next "url") (get $next "depth"))
+          (crawl-loop $site-id (+ $count 1) $max))))))
+
+(defn crawl-site [$site-id $root-url]
+  (try
+    (do
+      (queue-reset $site-id)
+      (queue-add $site-id $root-url 0)
+      (crawl-loop $site-id 0 MAX_PAGES)
+      (site-stats $site-id))
+    (catch $e
+      (println (str "[ERROR] crawl-site: " $e))
+      {"ok" false "error" (str $e)})))
+; ── end: crawler.fl ──
+
+(defn page_api_sites_id_crawl__inner [req]
+  (server-json {"error" "POST only"} 405))
+
+(defn page_api_sites_id_crawl_post__inner [req]
+  (try
+    (let [$id   (get (get req "params") "id")
+          $site (site-get $id)]
+      (if (not $site)
+        (server-json {"error" "Not found"} 404)
+        (let [$body  (get req "body")
+              $url   (str-trim (or (get $body "url") (str "http://" (get $site "domain"))))
+              $stats (crawl-site $id $url)]
+          (server-json {"ok" true "stats" $stats "start_url" $url} 200))))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_sites_id_crawl [req]
+  (try (page_api_sites_id_crawl__inner req)
+    (catch $err (dev-error-page "/api/sites/:id/crawl" (str $err)))))
+(defn page_api_sites_id_crawl_post [req]
+  (try (page_api_sites_id_crawl_post__inner req)
+    (catch $err (dev-error-page "/api/sites/:id/crawl [POST]" (str $err)))))
+
+; ── pages/api/sites/[id]/delete.flx ──
+; pages/api/sites/[id]/delete.flx — POST /api/sites/:id/delete
+
+; (load already inlined)
+
+(defn page_api_sites_id_delete__inner [req]
+  (server-json {"error" "POST only"} 405))
+
+(defn page_api_sites_id_delete_post__inner [req]
+  (try
+    (let [$id (get (get req "params") "id")]
+      (site-delete $id)
+      (server-json {"ok" true} 200))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_sites_id_delete [req]
+  (try (page_api_sites_id_delete__inner req)
+    (catch $err (dev-error-page "/api/sites/:id/delete" (str $err)))))
+(defn page_api_sites_id_delete_post [req]
+  (try (page_api_sites_id_delete_post__inner req)
+    (catch $err (dev-error-page "/api/sites/:id/delete [POST]" (str $err)))))
+
+; ── pages/api/sites/[id].flx ──
+; pages/api/sites/[id].flx — GET /api/sites/:id
+
+; (load already inlined)
+
+(defn page_api_sites_id__inner [req]
+  (try
+    (let [$id   (get (get $req "params") "id")
+          $site (site-get $id)]
+      (if (not $site)
+        (server-json {"error" "Not found"} 404)
+        (let [$stats (site-stats $id)
+              $pages (page-list-by-site $id)]
+          (server-json {"site" $site "stats" $stats "pages" $pages} 200))))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_sites_id [req]
+  (try (page_api_sites_id__inner req)
+    (catch $err (dev-error-page "/api/sites/:id" (str $err)))))
+
+; ── pages/api/sites.flx ──
+; pages/api/sites.flx — GET /api/sites, POST /api/sites
+
+; (load already inlined)
+
+(defn page_api_sites__inner [req]
+  (try
+    (server-json {"ok" true "sites" (site-list)} 200)
+    (catch $e (server-json {"error" (str $e)} 500))))
+
+(defn page_api_sites_post__inner [req]
+  (try
+    (let [$body   (get req "body")
+          $domain (str-trim (or (get $body "domain") ""))
+          $name   (str-trim (or (get $body "name") ""))]
+      (if (= $domain "")
+        (server-json {"error" "domain 필수"} 400)
+        (let [$site (site-add $domain $name)]
+          (server-json $site 201))))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_sites [req]
+  (try (page_api_sites__inner req)
+    (catch $err (dev-error-page "/api/sites" (str $err)))))
+(defn page_api_sites_post [req]
+  (try (page_api_sites_post__inner req)
+    (catch $err (dev-error-page "/api/sites [POST]" (str $err)))))
+
+; ── pages/index.flx ──
+; pages/index.flx — flsc 대시보드
+
+; (load already inlined)
+
+(defn page_index__inner [req]
+  (server-html (str
+
+    """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FLSC — FreeLang Search Console</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);
+  --pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--warn:#f59e0b;--err:#ef4444;
+  --tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:1100px;margin:0 auto;padding:36px 20px}
+.header{display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;flex-wrap:wrap;gap:12px}
+.logo{font-size:1.5rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.logo sub{font-size:.65rem;font-weight:500;color:var(--dim);-webkit-text-fill-color:var(--dim);vertical-align:middle;margin-left:6px}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:10px;padding:10px 20px;font-size:.85rem;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block;transition:opacity .2s}
+.btn:hover{opacity:.9;color:#fff}
+.btn-sm{padding:6px 14px;font-size:.78rem}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:28px}
+.stat{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:18px;text-align:center}
+.stat-n{font-size:2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-l{font-size:.72rem;color:var(--dim);margin-top:4px}
+.section-title{font-size:.75rem;font-weight:700;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
+.card{background:var(--surface);border:1px solid var(--rim);border-radius:14px;margin-bottom:12px;overflow:hidden;transition:border-color .2s}
+.card:hover{border-color:rgba(99,102,241,.4)}
+.card-head{padding:16px 20px;display:flex;align-items:center;gap:12px}
+.domain{font-size:1rem;font-weight:700;color:var(--tx);flex:1}
+.pill{padding:3px 10px;border-radius:99px;font-size:.7rem;font-weight:700}
+.pill-go{background:rgba(16,185,129,.12);color:#34d399;border:1px solid rgba(16,185,129,.2)}
+.pill-dim{background:rgba(107,114,128,.1);color:var(--dim);border:1px solid rgba(107,114,128,.15)}
+.card-meta{padding:0 20px 12px;display:flex;gap:20px;flex-wrap:wrap}
+.meta-item{font-size:.78rem;color:var(--dim)}
+.meta-item span{color:var(--tx);font-weight:600}
+.card-actions{padding:0 20px 14px;display:flex;gap:8px}
+.btn-line{background:none;border:1px solid var(--faint);color:var(--dim);border-radius:8px;padding:6px 14px;font-size:.78rem;font-weight:600;cursor:pointer;text-decoration:none;transition:all .2s;display:inline-block}
+.btn-line:hover{border-color:var(--pop);color:var(--pop)}
+.empty{text-align:center;padding:60px 20px;color:var(--dim);border:1px dashed var(--faint);border-radius:14px}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--go);color:#fff;padding:12px 18px;border-radius:10px;font-size:.85rem;font-weight:600;display:none;z-index:99}
+.search-bar{display:flex;gap:8px;margin-bottom:28px}
+.search-bar input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:10px;padding:12px 16px;font-size:.9rem;font-family:inherit;outline:none;transition:border-color .2s}
+.search-bar input:focus{border-color:var(--pop)}
+@media(max-width:600px){.stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="logo">FLSC <sub>FreeLang Search Console</sub></div>
+    <div style="display:flex;gap:8px">
+      <a href="/search" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">검색</a>
+      <a href="/sites/add" class="btn btn-sm">+ 사이트 등록</a>
+    </div>
+  </div>
+  <div class="search-bar">
+    <input id="q" placeholder="전체 색인에서 검색..." onkeydown="if(event.key==='Enter')doSearch()">
+    <button class="btn" onclick="doSearch()">검색</button>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="stat-n" id="s-sites">0</div><div class="stat-l">등록 사이트</div></div>
+    <div class="stat"><div class="stat-n" id="s-pages">0</div><div class="stat-l">색인 페이지</div></div>
+    <div class="stat"><div class="stat-n" id="s-crawled">0</div><div class="stat-l">크롤 완료</div></div>
+  </div>
+  <div class="section-title">등록된 사이트</div>
+  <div id="sites-list"></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+function toast(msg,color){
+  var el=document.getElementById('toast');
+  el.textContent=msg;el.style.background=color||'#10b981';
+  el.style.display='block';setTimeout(function(){el.style.display='none'},2500);
+}
+function doSearch(){
+  var q=document.getElementById('q').value.trim();
+  if(q) location.href='/search?q='+encodeURIComponent(q);
+}
+function load(){
+  fetch('/api/sites').then(function(r){return r.json()}).then(function(d){
+    var sites=d.sites||[];
+    document.getElementById('s-sites').textContent=sites.length;
+    if(!sites.length){
+      document.getElementById('sites-list').innerHTML='<div class="empty">등록된 사이트가 없습니다<br><br><a href="/sites/add" style="color:var(--pop)">+ 첫 번째 사이트 등록</a></div>';
+      return;
+    }
+    var totalPages=0,totalCrawled=0;
+    var pending=sites.length;
+    var items=[];
+    sites.forEach(function(s,i){
+      fetch('/api/sites/'+s.id).then(function(r){return r.json()}).then(function(d){
+        var st=d.stats||{};
+        totalPages+=st.indexed||0;totalCrawled+=st.crawled||0;
+        items[i]={site:s,stats:st};
+        pending--;
+        if(!pending){
+          document.getElementById('s-pages').textContent=totalPages;
+          document.getElementById('s-crawled').textContent=totalCrawled;
+          document.getElementById('sites-list').innerHTML=items.map(function(item){
+            var s=item.site,st=item.stats;
+            return '<div class="card">'
+              +'<div class="card-head">'
+              +'<div class="domain">'+s.domain+'</div>'
+              +'<span class="pill '+(st.indexed>0?'pill-go':'pill-dim')+'">'+
+                (st.indexed>0?st.indexed+'개 색인':'미색인')+'</span>'
+              +'</div>'
+              +'<div class="card-meta">'
+              +'<div class="meta-item">크롤: <span>'+(st.crawled||0)+'</span></div>'
+              +'<div class="meta-item">대기: <span>'+(st.pending||0)+'</span></div>'
+              +'<div class="meta-item">오류: <span>'+(st.errors||0)+'</span></div>'
+              +'</div>'
+              +'<div class="card-actions">'
+              +'<a href="/sites/'+s.id+'" class="btn-line">상세</a>'
+              +'<button class="btn-line" onclick="crawl(\''+s.id+'\',\'http://'+s.domain+'\')">크롤 실행</button>'
+              +'<button class="btn-line" style="color:var(--err);border-color:rgba(239,68,68,.2)" onclick="del(\''+s.id+'\')">삭제</button>'
+              +'</div></div>';
+          }).join('');
+        }
+      });
+    });
+  });
+}
+function crawl(id,url){
+  toast('크롤 시작...','#6366f1');
+  fetch('/api/sites/'+id+'/crawl',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:url})})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(d.ok) toast('완료! 색인: '+(d.stats&&d.stats.indexed||0)+'개');
+      else toast(d.error||'실패','#ef4444');
+      load();
+    });
+}
+function del(id){
+  if(!confirm('삭제?')) return;
+  fetch('/api/sites/'+id+'/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(){toast('삭제됨');load()});
+}
+load();
+</script>
+</body>
+</html>
+"""
+
+  )))
+(defn page_index [req]
+  (try (page_index__inner req)
+    (catch $err (dev-error-page "/" (str $err)))))
+
+; ── pages/search.flx ──
+; pages/search.flx — 검색 UI
+
+(defn page_search__inner [req]
+  (let [$q (or (get (get $req "query") "q") "")]
+    (server-html (str
+
+      """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>검색 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;--go:#10b981;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:800px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.logo{font-size:1.2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.search-bar{display:flex;gap:8px;margin-bottom:8px}
+.search-bar input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:12px;padding:14px 18px;font-size:1rem;font-family:inherit;outline:none;transition:border-color .2s}
+.search-bar input:focus{border-color:var(--pop)}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:10px;padding:14px 24px;font-size:.9rem;font-weight:700;cursor:pointer;transition:opacity .2s}
+.btn:hover{opacity:.9}
+.meta{font-size:.78rem;color:var(--dim);margin-bottom:24px}
+.meta span{color:var(--tx);font-weight:600}
+.result{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:18px;margin-bottom:12px;transition:border-color .2s}
+.result:hover{border-color:rgba(99,102,241,.4)}
+.result-title{font-size:1rem;font-weight:700;color:#a78bfa;margin-bottom:4px}
+.result-title a{color:#a78bfa;text-decoration:none}
+.result-title a:hover{text-decoration:underline}
+.result-url{font-size:.75rem;color:var(--go);margin-bottom:6px;word-break:break-all}
+.result-desc{font-size:.82rem;color:var(--dim);line-height:1.6}
+.result-domain{font-size:.7rem;color:var(--dim);margin-top:6px}
+.empty{text-align:center;padding:60px 20px;color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span style="color:var(--faint)">/</span>
+    <span class="logo">검색</span>
+  </div>
+  <div class="search-bar">
+    <input id="q" placeholder="검색어를 입력하세요..." value=""""
+      $q
+      """" onkeydown="if(event.key==='Enter')search()">
+    <button class="btn" onclick="search()">검색</button>
+  </div>
+  <div class="meta" id="meta"></div>
+  <div id="results"></div>
+</div>
+<script>
+function search(){
+  var q=document.getElementById('q').value.trim();
+  if(!q)return;
+  history.pushState(null,'','/search?q='+encodeURIComponent(q));
+  fetch('/api/search?q='+encodeURIComponent(q))
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var results=d.results||[];
+      document.getElementById('meta').innerHTML=
+        d.total>0?'<span>'+d.total+'</span>개 결과 — "'+d.query+'"':'';
+      if(!results.length){
+        document.getElementById('results').innerHTML='<div class="empty">검색 결과가 없습니다<br>크롤을 먼저 실행해 색인을 만들어보세요</div>';
+        return;
+      }
+      document.getElementById('results').innerHTML=results.map(function(r){
+        var title=r.title||r.url;
+        var desc=r.body_text?r.body_text.slice(0,150)+'...':'';
+        return '<div class="result">'
+          +'<div class="result-title"><a href="'+r.url+'" target="_blank">'+title+'</a></div>'
+          +'<div class="result-url">'+r.url+'</div>'
+          +(desc?'<div class="result-desc">'+desc+'</div>':'')
+          +'<div class="result-domain">'+r.domain+'</div>'
+          +'</div>';
+      }).join('');
+    });
+}
+var initQ=document.getElementById('q').value.trim();
+if(initQ) search();
+</script>
+</body>
+</html>
+"""
+
+    ))))
+(defn page_search [req]
+  (try (page_search__inner req)
+    (catch $err (dev-error-page "/search" (str $err)))))
+
+; ── pages/sites/[id].flx ──
+; pages/sites/[id].flx — 사이트 상세 페이지
+
+; (load already inlined)
+
+(defn page_sites_id__inner [req]
+  (let [$id   (get (get $req "params") "id")
+        $site (site-get $id)]
+    (if (not $site)
+      (server-html "<html><body style='background:#0d0d12;color:#dde1f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><div><h1>404</h1><p>사이트를 찾을 수 없습니다</p><a href='/' style='color:#6366f1'>← 대시보드</a></div></body></html>")
+      (let [$domain (get $site "domain")]
+        (server-html (str
+
+          """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>"""
+          $domain
+          """ — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--warn:#f59e0b;--err:#ef4444;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:1000px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px;flex-wrap:wrap}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.sep{color:var(--faint)}
+.page-title{font-size:1.4rem;font-weight:900;color:var(--tx)}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px}
+.stat{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:16px;text-align:center}
+.stat-n{font-size:1.8rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-l{font-size:.7rem;color:var(--dim);margin-top:3px}
+.section{background:var(--surface);border:1px solid var(--rim);border-radius:14px;padding:20px;margin-bottom:20px}
+.section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.section-title{font-size:.78rem;font-weight:700;color:var(--dim);text-transform:uppercase;letter-spacing:.06em}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:.82rem;font-weight:700;cursor:pointer;transition:opacity .2s}
+.btn:hover{opacity:.9}
+.btn-line{background:none;border:1px solid var(--faint);color:var(--dim);border-radius:8px;padding:8px 14px;font-size:.78rem;font-weight:600;cursor:pointer;transition:all .2s}
+.btn-line:hover{border-color:var(--pop);color:var(--pop)}
+.page-item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--faint);font-size:.82rem}
+.page-item:last-child{border:none}
+.status-badge{padding:2px 8px;border-radius:4px;font-size:.68rem;font-weight:700;flex-shrink:0}
+.s200{background:rgba(16,185,129,.12);color:#34d399}
+.s4xx{background:rgba(239,68,68,.12);color:#f87171}
+.s-other{background:rgba(107,114,128,.1);color:var(--dim)}
+.page-url{flex:1;color:var(--tx);word-break:break-all}
+.page-title{color:var(--dim);font-size:.75rem}
+.empty-data{text-align:center;color:var(--dim);padding:20px}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--go);color:#fff;padding:12px 18px;border-radius:10px;font-size:.85rem;font-weight:600;display:none;z-index:99}
+.crawl-url{display:flex;gap:8px;margin-top:12px}
+.crawl-url input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:8px;padding:9px 14px;font-size:.85rem;font-family:inherit;outline:none;transition:border-color .2s}
+.crawl-url input:focus{border-color:var(--pop)}
+@media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span class="sep">/</span>
+    <span class="page-title">"""
+          $domain
+          """</span>
+  </div>
+  <div class="stats" id="stats">
+    <div class="stat"><div class="stat-n" id="st-indexed">-</div><div class="stat-l">색인 페이지</div></div>
+    <div class="stat"><div class="stat-n" id="st-crawled">-</div><div class="stat-l">크롤 완료</div></div>
+    <div class="stat"><div class="stat-n" id="st-pending">-</div><div class="stat-l">크롤 대기</div></div>
+    <div class="stat"><div class="stat-n" id="st-errors">-</div><div class="stat-l">오류</div></div>
+  </div>
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">크롤 실행</div>
+    </div>
+    <div style="font-size:.82rem;color:var(--dim);margin-bottom:10px">시작 URL을 지정하고 크롤을 시작합니다. 동일 도메인 링크를 최대 50페이지까지 탐색합니다.</div>
+    <div class="crawl-url">
+      <input id="crawl-url" value="http://"""
+          $domain
+          """" placeholder="https://...">
+      <button class="btn" onclick="runCrawl()">크롤 시작</button>
+    </div>
+  </div>
+  <div class="section">
+    <div class="section-head">
+      <div class="section-title">색인된 페이지</div>
+      <button class="btn-line" onclick="loadPages()">새로고침</button>
+    </div>
+    <div id="pages-list"><div class="empty-data">로드 중...</div></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+var SITE_ID='"""
+          $id
+          """';
+function toast(msg,color){
+  var el=document.getElementById('toast');
+  el.textContent=msg;el.style.background=color||'#10b981';
+  el.style.display='block';setTimeout(function(){el.style.display='none'},2500);
+}
+function loadStats(){
+  fetch('/api/sites/'+SITE_ID).then(function(r){return r.json()}).then(function(d){
+    var st=d.stats||{};
+    document.getElementById('st-indexed').textContent=st.indexed||0;
+    document.getElementById('st-crawled').textContent=st.crawled||0;
+    document.getElementById('st-pending').textContent=st.pending||0;
+    document.getElementById('st-errors').textContent=st.errors||0;
+    var pages=d.pages||[];
+    var el=document.getElementById('pages-list');
+    if(!pages.length){el.innerHTML='<div class="empty-data">아직 색인된 페이지가 없습니다</div>';return;}
+    el.innerHTML=pages.map(function(p){
+      var sc=p.status_code||0;
+      var cls=sc===200?'s200':sc>=400?'s4xx':'s-other';
+      return '<div class="page-item">'
+        +'<span class="status-badge '+cls+'">'+sc+'</span>'
+        +'<div style="flex:1">'
+        +'<div class="page-url">'+p.url+'</div>'
+        +(p.title?'<div class="page-title">'+p.title+'</div>':'')
+        +'</div></div>';
+    }).join('');
+  });
+}
+function loadPages(){loadStats();}
+function runCrawl(){
+  var url=document.getElementById('crawl-url').value.trim();
+  toast('크롤 시작...','#6366f1');
+  fetch('/api/sites/'+SITE_ID+'/crawl',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({url:url})
+  }).then(function(r){return r.json()}).then(function(d){
+    if(d.ok){toast('크롤 완료! 색인: '+(d.stats&&d.stats.indexed||0)+'개');}
+    else toast(d.error||'실패','#ef4444');
+    loadStats();
+  });
+}
+loadStats();
+</script>
+</body>
+</html>
+"""
+
+        ))))))
+(defn page_sites_id [req]
+  (try (page_sites_id__inner req)
+    (catch $err (dev-error-page "/sites/:id" (str $err)))))
+
+; ── pages/sites/add.flx ──
+; pages/sites/add.flx — 사이트 등록 폼
+
+(defn page_sites_add__inner [req]
+  (server-html """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>사이트 등록 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;align-items:center;justify-content:center;min-height:100dvh;padding:20px}
+.card{background:var(--surface);border:1px solid var(--rim);border-radius:20px;padding:40px;width:100%;max-width:480px}
+.back{color:var(--dim);text-decoration:none;font-size:.82rem;display:inline-block;margin-bottom:24px}
+.back:hover{color:var(--tx)}
+h1{font-size:1.3rem;font-weight:900;margin-bottom:6px}
+.sub{font-size:.82rem;color:var(--dim);margin-bottom:28px}
+.group{display:flex;flex-direction:column;gap:6px;margin-bottom:18px}
+label{font-size:.75rem;font-weight:700;color:var(--dim);letter-spacing:.04em;text-transform:uppercase}
+input{background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:10px;padding:12px 16px;font-size:.9rem;font-family:inherit;outline:none;transition:border-color .2s;width:100%}
+input:focus{border-color:var(--pop)}
+input::placeholder{color:var(--faint)}
+.hint{font-size:.72rem;color:var(--dim)}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:10px;padding:13px;font-size:.9rem;font-weight:700;cursor:pointer;width:100%;margin-top:8px;transition:opacity .2s}
+.btn:hover{opacity:.9}
+.err{color:#f87171;font-size:.82rem;margin-top:8px;display:none}
+</style>
+</head>
+<body>
+<div class="card">
+  <a href="/" class="back">← 대시보드</a>
+  <h1>사이트 등록</h1>
+  <div class="sub">크롤링할 사이트를 등록합니다</div>
+  <div class="group">
+    <label>도메인 *</label>
+    <input id="domain" placeholder="example.com" autocomplete="off">
+    <div class="hint">http:// 없이 도메인만 입력</div>
+  </div>
+  <div class="group">
+    <label>이름 (선택)</label>
+    <input id="name" placeholder="내 사이트">
+  </div>
+  <button class="btn" onclick="register()">등록하기</button>
+  <div class="err" id="err"></div>
+</div>
+<script>
+function register(){
+  var domain=document.getElementById('domain').value.trim();
+  var name=document.getElementById('name').value.trim();
+  var err=document.getElementById('err');
+  if(!domain){err.textContent='도메인을 입력하세요';err.style.display='block';return;}
+  err.style.display='none';
+  fetch('/api/sites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({domain:domain,name:name})})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(d.id) location.href='/sites/'+d.id;
+      else{err.textContent=d.error||'등록 실패';err.style.display='block';}
+    });
+}
+document.getElementById('domain').addEventListener('keydown',function(e){if(e.key==='Enter')register()});
+</script>
+</body>
+</html>
+"""))
+(defn page_sites_add [req]
+  (try (page_sites_add__inner req)
+    (catch $err (dev-error-page "/sites/add" (str $err)))))
+
+(server-get "/api/search" "page_api_search")
+(server-get "/api/sites/:id/crawl" "page_api_sites_id_crawl")
+(server-post "/api/sites/:id/crawl" "page_api_sites_id_crawl_post")
+(server-get "/api/sites/:id/delete" "page_api_sites_id_delete")
+(server-post "/api/sites/:id/delete" "page_api_sites_id_delete_post")
+(server-get "/api/sites/:id" "page_api_sites_id")
+(server-get "/api/sites" "page_api_sites")
+(server-post "/api/sites" "page_api_sites_post")
+(server-get "/" "page_index")
+(server-get "/search" "page_search")
+(server-get "/sites/:id" "page_sites_id")
+(server-get "/sites/add" "page_sites_add")
+(server-get "/*" "not_found_handler")
+
+(println "FL-Front v0.1 — http://localhost:40910")
+(server-start 40910)

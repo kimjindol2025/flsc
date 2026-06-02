@@ -1,0 +1,135 @@
+; db.fl — flsc SQLite 스키마 + CRUD
+
+(define FLSC_DB {:type "sqlite" :path "data/flsc.db"})
+; FLSC_DB — _db.flx의 DB 변수와 충돌 방지를 위해 별도 이름 사용
+
+; ── 마이그레이션 ───────────────────────────────────────────
+
+(defn db-migrate []
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS sites (
+    id           TEXT PRIMARY KEY,
+    domain       TEXT NOT NULL,
+    name         TEXT,
+    verified     INTEGER DEFAULT 0,
+    verify_token TEXT,
+    created_at   TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS crawl_queue (
+    id         TEXT PRIMARY KEY,
+    site_id    TEXT NOT NULL,
+    url        TEXT NOT NULL,
+    depth      INTEGER DEFAULT 0,
+    status     TEXT DEFAULT 'pending',
+    created_at TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS pages (
+    id          TEXT PRIMARY KEY,
+    site_id     TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    title       TEXT,
+    description TEXT,
+    h1          TEXT,
+    body_text   TEXT,
+    status_code INTEGER,
+    crawled_at  TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE UNIQUE INDEX IF NOT EXISTS idx_pages_url ON pages(url)" [])
+  (println "[INFO] flsc FLSC_DB migrated"))
+
+; ── ID 생성 ────────────────────────────────────────────────
+
+(defn flsc-id [$prefix]
+  (str $prefix "_" (rand-int 100000 999999)))
+
+; ── 사이트 CRUD ────────────────────────────────────────────
+
+(defn site-add [$domain $name]
+  (let [$id    (flsc-id "site")
+        $token (flsc-id "tok")]
+    (db-exec FLSC_DB "INSERT INTO sites (id, domain, name, verify_token) VALUES (?, ?, ?, ?)"
+             [$id $domain (or $name $domain) $token])
+    {"id" $id "domain" $domain "name" (or $name $domain) "verify_token" $token}))
+
+(defn site-list []
+  (db-query FLSC_DB "SELECT * FROM sites ORDER BY created_at DESC" []))
+
+(defn site-get [$id]
+  (let [$rows (db-query FLSC_DB "SELECT * FROM sites WHERE id = ?" [$id])]
+    (if (> (length $rows) 0) (first $rows) nil)))
+
+(defn site-delete [$id]
+  (db-exec FLSC_DB "DELETE FROM pages WHERE site_id = ?" [$id])
+  (db-exec FLSC_DB "DELETE FROM crawl_queue WHERE site_id = ?" [$id])
+  (db-exec FLSC_DB "DELETE FROM sites WHERE id = ?" [$id])
+  true)
+
+(defn site-stats [$id]
+  (let [$pages   (db-query FLSC_DB "SELECT COUNT(*) as cnt FROM pages WHERE site_id = ?" [$id])
+        $pending (db-query FLSC_DB "SELECT COUNT(*) as cnt FROM crawl_queue WHERE site_id = ? AND status = 'pending'" [$id])
+        $done    (db-query FLSC_DB "SELECT COUNT(*) as cnt FROM crawl_queue WHERE site_id = ? AND status = 'done'" [$id])
+        $errors  (db-query FLSC_DB "SELECT COUNT(*) as cnt FROM crawl_queue WHERE site_id = ? AND status = 'error'" [$id])]
+    {"indexed"  (get (first $pages)   "cnt")
+     "pending"  (get (first $pending) "cnt")
+     "crawled"  (get (first $done)    "cnt")
+     "errors"   (get (first $errors)  "cnt")}))
+
+; ── 페이지 CRUD ────────────────────────────────────────────
+
+(defn page-save [$site-id $url $title $desc $h1 $body $status]
+  (let [$id (flsc-id "page")]
+    (try
+      (db-exec FLSC_DB "INSERT INTO pages (id, site_id, url, title, description, h1, body_text, status_code)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+               [$id $site-id $url $title $desc $h1 $body $status])
+      (catch $e
+        (db-exec FLSC_DB "UPDATE pages SET title=?, description=?, h1=?, body_text=?, status_code=?, crawled_at=datetime('now')
+                     WHERE url=?"
+                 [$title $desc $h1 $body $status $url])))
+    true))
+
+(defn page-search [$query $site-id]
+  (let [$like (str "%" $query "%")]
+    (if (or (not $site-id) (= $site-id ""))
+      (db-query FLSC_DB "SELECT p.*, s.domain FROM pages p JOIN sites s ON p.site_id=s.id
+                    WHERE p.title LIKE ? OR p.body_text LIKE ?
+                    ORDER BY p.crawled_at DESC LIMIT 20"
+               [$like $like])
+      (db-query FLSC_DB "SELECT p.*, s.domain FROM pages p JOIN sites s ON p.site_id=s.id
+                    WHERE p.site_id=? AND (p.title LIKE ? OR p.body_text LIKE ?)
+                    ORDER BY p.crawled_at DESC LIMIT 20"
+               [$site-id $like $like]))))
+
+(defn page-list-by-site [$site-id]
+  (db-query FLSC_DB "SELECT id, url, title, status_code, crawled_at FROM pages WHERE site_id=? ORDER BY crawled_at DESC LIMIT 50"
+            [$site-id]))
+
+; ── 크롤 큐 ───────────────────────────────────────────────
+
+(defn queue-add [$site-id $url $depth]
+  (let [$exists (db-query FLSC_DB "SELECT id FROM crawl_queue WHERE site_id=? AND url=?" [$site-id $url])]
+    (if (= (length $exists) 0)
+      (do
+        (db-exec FLSC_DB "INSERT INTO crawl_queue (id, site_id, url, depth) VALUES (?, ?, ?, ?)"
+                 [(flsc-id "q") $site-id $url $depth])
+        true)
+      false)))
+
+(defn queue-next [$site-id]
+  (let [$rows (db-query FLSC_DB "SELECT * FROM crawl_queue WHERE site_id=? AND status='pending' ORDER BY depth ASC LIMIT 1"
+                        [$site-id])]
+    (if (> (length $rows) 0) (first $rows) nil)))
+
+(defn queue-done [$id]
+  (db-exec FLSC_DB "UPDATE crawl_queue SET status='done' WHERE id=?" [$id])
+  true)
+
+(defn queue-error [$id]
+  (db-exec FLSC_DB "UPDATE crawl_queue SET status='error' WHERE id=?" [$id])
+  true)
+
+(defn queue-reset [$site-id]
+  (db-exec FLSC_DB "DELETE FROM crawl_queue WHERE site_id=?" [$site-id])
+  true)
+
+; 초기화
+(db-migrate)

@@ -1,0 +1,13 @@
+; pages/api/search.flx — GET /api/search?q=&site=
+
+(load "db.fl")
+
+(defn render [$req]
+  (try
+    (let [$q    (str-trim (or (get (get $req "query") "q") ""))
+          $site (or (get (get $req "query") "site") "")]
+      (if (= $q "")
+        (server-json {"error" "q 파라미터 필수"} 400)
+        (let [$results (page-search $q $site)]
+          (server-json {"ok" true "query" $q "total" (length $results) "results" $results} 200))))
+    (catch $e (server-json {"error" (str $e)} 500))))

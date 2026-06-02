@@ -1,0 +1,14 @@
+; pages/api/sites/[id].flx — GET /api/sites/:id
+
+(load "db.fl")
+
+(defn render [$req]
+  (try
+    (let [$id   (get (get $req "params") "id")
+          $site (site-get $id)]
+      (if (not $site)
+        (server-json {"error" "Not found"} 404)
+        (let [$stats (site-stats $id)
+              $pages (page-list-by-site $id)]
+          (server-json {"site" $site "stats" $stats "pages" $pages} 200))))
+    (catch $e (server-json {"error" (str $e)} 500))))

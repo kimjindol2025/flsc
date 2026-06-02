@@ -1,0 +1,16 @@
+{
+  "name": "flsc",
+  "version": "0.1.0",
+  "language": "FreeLang v11 + FL-Front",
+  "status": "in_progress",
+  "description": "flsc — FL-Front 앱",
+  "ports": [
+    40910
+  ],
+  "entry": "_app.fl",
+  "commands": {
+    "dev": "node dev-server.js",
+    "build": "node fl-front-build.js",
+    "start": "node /home/kimjin/freelang-v11/bootstrap.js run _app.fl"
+  }
+}

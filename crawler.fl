@@ -1,0 +1,112 @@
+; crawler.fl — HTTP 크롤러 (URL 큐 기반, 동일 도메인)
+
+(define MAX_DEPTH 2)
+(define MAX_PAGES 20)
+
+; ── URL 헬퍼 ──────────────────────────────────────────────
+
+(defn url-origin [$url]
+  (let [$no-proto (if (str-starts-with $url "https://")
+                    (str-slice $url 8 (length $url))
+                    (if (str-starts-with $url "http://")
+                      (str-slice $url 7 (length $url))
+                      $url))
+        $slash (str-index-of $no-proto "/")]
+    (if (< $slash 0)
+      $url
+      (let [$host (str-slice $no-proto 0 $slash)
+            $proto (if (str-starts-with $url "https://") "https://" "http://")]
+        (str $proto $host)))))
+
+(defn same-domain? [$base-url $url]
+  (let [$base-origin (url-origin $base-url)]
+    (str-starts-with $url $base-origin)))
+
+(defn normalize-url [$base $href]
+  (cond
+    (str-starts-with $href "http://")  $href
+    (str-starts-with $href "https://") $href
+    (str-starts-with $href "//")       (str "http:" $href)
+    (str-starts-with $href "/")        (str (url-origin $base) $href)
+    (str-starts-with $href "#")        ""
+    (str-starts-with $href "mailto:")  ""
+    (str-starts-with $href "javascript:") ""
+    true
+      (let [$last-slash (str-index-of $base "/")]
+        (if (< $last-slash 0) (str $base "/" $href)
+          (str (str-slice $base 0 $last-slash) "/" $href)))))
+
+(defn clean-url [$url]
+  (let [$hash (str-index-of $url "#")]
+    (if (>= $hash 0) (str-slice $url 0 $hash) $url)))
+
+; ── 링크 추출 ──────────────────────────────────────────────
+
+(defn extract-hrefs [$html]
+  (let [$parts (str-split $html "href=")]
+    (if (<= (length $parts) 1)
+      []
+      (filter (fn [$u] (not (= $u "")))
+        (map (fn [$p]
+          (cond
+            (str-starts-with $p "\"")
+              (let [$rest (str-slice $p 1 (length $p))
+                    $end  (str-index-of $rest "\"")]
+                (if (< $end 0) "" (str-slice $rest 0 $end)))
+            (str-starts-with $p "'")
+              (let [$rest (str-slice $p 1 (length $p))
+                    $end  (str-index-of $rest "'")]
+                (if (< $end 0) "" (str-slice $rest 0 $end)))
+            true ""))
+          (rest $parts))))))
+
+(defn collect-links [$base-url $html]
+  (let [$hrefs (extract-hrefs $html)]
+    (filter (fn [$u] (and (not (= $u "")) (same-domain? $base-url $u)))
+      (map (fn [$h]
+        (clean-url (normalize-url $base-url $h)))
+        $hrefs))))
+
+; ── 페이지 크롤 ────────────────────────────────────────────
+
+(defn crawl-one [$site-id $q-id $url $depth]
+  (try
+    (let [$res  (http-get $url)
+          $s    (get $res "status")
+          $body (get $res "body")]
+      (do
+        (queue-done $q-id)
+        (index-page $site-id $url $body $s)
+        (if (and (= $s 200) (< $depth MAX_DEPTH))
+          (let [$links (collect-links $url $body)]
+            (do
+              (map (fn [$link] (queue-add $site-id $link (+ $depth 1))) $links)
+              (length $links)))
+          0)))
+    (catch $e
+      (queue-error $q-id)
+      (println (str "[WARN] crawl-one " $url ": " $e))
+      0)))
+
+; ── 사이트 크롤 (큐 소진까지 순환) ──────────────────────────
+
+(defn crawl-loop [$site-id $count $max]
+  (if (>= $count $max)
+    (println (str "[INFO] crawl limit reached: " $count))
+    (let [$next (queue-next $site-id)]
+      (if (not $next)
+        (println (str "[INFO] crawl complete: " $count " pages"))
+        (do
+          (crawl-one $site-id (get $next "id") (get $next "url") (get $next "depth"))
+          (crawl-loop $site-id (+ $count 1) $max))))))
+
+(defn crawl-site [$site-id $root-url]
+  (try
+    (do
+      (queue-reset $site-id)
+      (queue-add $site-id $root-url 0)
+      (crawl-loop $site-id 0 MAX_PAGES)
+      (site-stats $site-id))
+    (catch $e
+      (println (str "[ERROR] crawl-site: " $e))
+      {"ok" false "error" (str $e)})))

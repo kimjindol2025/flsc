@@ -1,0 +1,90 @@
+; pages/search.flx — 검색 UI
+
+(defn render [$req]
+  (let [$q (or (get (get $req "query") "q") "")]
+    (server-html (str
+
+      """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>검색 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;--go:#10b981;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:800px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.logo{font-size:1.2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.search-bar{display:flex;gap:8px;margin-bottom:8px}
+.search-bar input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:12px;padding:14px 18px;font-size:1rem;font-family:inherit;outline:none;transition:border-color .2s}
+.search-bar input:focus{border-color:var(--pop)}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:10px;padding:14px 24px;font-size:.9rem;font-weight:700;cursor:pointer;transition:opacity .2s}
+.btn:hover{opacity:.9}
+.meta{font-size:.78rem;color:var(--dim);margin-bottom:24px}
+.meta span{color:var(--tx);font-weight:600}
+.result{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:18px;margin-bottom:12px;transition:border-color .2s}
+.result:hover{border-color:rgba(99,102,241,.4)}
+.result-title{font-size:1rem;font-weight:700;color:#a78bfa;margin-bottom:4px}
+.result-title a{color:#a78bfa;text-decoration:none}
+.result-title a:hover{text-decoration:underline}
+.result-url{font-size:.75rem;color:var(--go);margin-bottom:6px;word-break:break-all}
+.result-desc{font-size:.82rem;color:var(--dim);line-height:1.6}
+.result-domain{font-size:.7rem;color:var(--dim);margin-top:6px}
+.empty{text-align:center;padding:60px 20px;color:var(--dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span style="color:var(--faint)">/</span>
+    <span class="logo">검색</span>
+  </div>
+  <div class="search-bar">
+    <input id="q" placeholder="검색어를 입력하세요..." value=""""
+      $q
+      """" onkeydown="if(event.key==='Enter')search()">
+    <button class="btn" onclick="search()">검색</button>
+  </div>
+  <div class="meta" id="meta"></div>
+  <div id="results"></div>
+</div>
+<script>
+function search(){
+  var q=document.getElementById('q').value.trim();
+  if(!q)return;
+  history.pushState(null,'','/search?q='+encodeURIComponent(q));
+  fetch('/api/search?q='+encodeURIComponent(q))
+    .then(function(r){return r.json()})
+    .then(function(d){
+      var results=d.results||[];
+      document.getElementById('meta').innerHTML=
+        d.total>0?'<span>'+d.total+'</span>개 결과 — "'+d.query+'"':'';
+      if(!results.length){
+        document.getElementById('results').innerHTML='<div class="empty">검색 결과가 없습니다<br>크롤을 먼저 실행해 색인을 만들어보세요</div>';
+        return;
+      }
+      document.getElementById('results').innerHTML=results.map(function(r){
+        var title=r.title||r.url;
+        var desc=r.body_text?r.body_text.slice(0,150)+'...':'';
+        return '<div class="result">'
+          +'<div class="result-title"><a href="'+r.url+'" target="_blank">'+title+'</a></div>'
+          +'<div class="result-url">'+r.url+'</div>'
+          +(desc?'<div class="result-desc">'+desc+'</div>':'')
+          +'<div class="result-domain">'+r.domain+'</div>'
+          +'</div>';
+      }).join('');
+    });
+}
+var initQ=document.getElementById('q').value.trim();
+if(initQ) search();
+</script>
+</body>
+</html>
+"""
+
+    ))))

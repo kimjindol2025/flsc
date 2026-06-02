@@ -1,0 +1,65 @@
+; indexer.fl — HTML 파싱 + 색인 저장
+
+; ── HTML 파서 헬퍼 ─────────────────────────────────────────
+
+(defn idx-between [$text $open $close]
+  (let [$idx (str-index-of $text $open)]
+    (if (< $idx 0)
+      ""
+      (let [$start (+ $idx (length $open))
+            $rest  (str-slice $text $start (length $text))
+            $idx2  (str-index-of $rest $close)]
+        (if (< $idx2 0) "" (str-trim (str-slice $rest 0 $idx2)))))))
+
+(defn idx-attr [$tag $attr]
+  (let [$pat (str $attr "=\"")]
+    (let [$idx (str-index-of $tag $pat)]
+      (if (< $idx 0)
+        (let [$pat2 (str $attr "='")]
+          (let [$idx2 (str-index-of $tag $pat2)]
+            (if (< $idx2 0) ""
+              (let [$s2 (+ $idx2 (length $pat2))
+                    $r2 (str-slice $tag $s2 (length $tag))
+                    $e2 (str-index-of $r2 "'")]
+                (if (< $e2 0) "" (str-slice $r2 0 $e2))))))
+        (let [$start (+ $idx (length $pat))
+              $rest  (str-slice $tag $start (length $tag))
+              $end   (str-index-of $rest "\"")]
+          (if (< $end 0) "" (str-slice $rest 0 $end)))))))
+
+; HTML 태그 제거 → 순수 텍스트 (간단 버전)
+(defn strip-tags [$html]
+  (let [$parts (str-split $html "<")]
+    (if (<= (length $parts) 1)
+      $html
+      (str-trim (str-join " "
+        (map (fn [$p]
+          (let [$idx (str-index-of $p ">")]
+            (if (< $idx 0) $p
+              (str-trim (str-slice $p (+ $idx 1) (length $p))))))
+          $parts))))))
+
+; ── 페이지 파싱 ────────────────────────────────────────────
+
+(defn parse-page [$html]
+  (let [$title (str-trim (idx-between $html "<title>" "</title>"))
+        $desc-tag (idx-between $html "name=\"description\"" ">")
+        $desc  (idx-attr (str "x" $desc-tag) "content")
+        $h1    (str-trim (strip-tags (idx-between $html "<h1" "</h1>")))
+        $body  (str-slice (strip-tags $html) 0 2000)]
+    {"title" $title "description" $desc "h1" $h1 "body" $body}))
+
+; ── 색인 저장 ──────────────────────────────────────────────
+
+(defn index-page [$site-id $url $html $status]
+  (try
+    (let [$parsed (parse-page $html)
+          $title  (get $parsed "title")
+          $desc   (get $parsed "description")
+          $h1     (get $parsed "h1")
+          $body   (get $parsed "body")]
+      (page-save $site-id $url $title $desc $h1 $body $status)
+      {"ok" true "title" $title "url" $url})
+    (catch $e
+      (println (str "[ERROR] index-page: " $e))
+      {"ok" false "error" (str $e)})))

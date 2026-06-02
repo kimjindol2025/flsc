@@ -1,0 +1,456 @@
+#!/usr/bin/env node
+// dev-server.js — .flx 변경 감시 + 빌드·재시작 + HMR SSE
+// Phase 5 최적화:
+//   1. 서버 ready 이벤트 기반 대기 (800ms → ~250ms)
+//   2. 파일 해시 캐싱 (미변경 파일 스킵)
+//   3. CSS 전용 변경 감지 (빌드 스킵 + CSS만 갱신)
+
+const fs     = require('fs');
+const path   = require('path');
+const cp     = require('child_process');
+const http   = require('http');
+const crypto = require('crypto');
+
+const ROOT           = __dirname;
+const PAGES_DIR      = path.join(ROOT, 'pages');
+const APP_FL         = path.join(ROOT, '_app.fl');
+const CSS_FILE       = path.join(ROOT, 'public', 'app.css');
+const BUILD_JS       = path.join(ROOT, 'fl-front-build.js');
+const BUILD_STATE_FILE = path.join(ROOT, '.build-state.json');
+const RUNTIME        = path.join(ROOT, 'runtime', 'bootstrap.js');
+const HMR_PORT       = 40851;
+
+let serverProc    = null;
+let debounceTimer = null;
+let hmrClients    = [];
+const fileHashes  = new Map();
+
+// 빌드 상태 (fl-front-build.js가 .build-state.json에 저장)
+let lastBuildState = { ok: false, time: null, routes: [], helpers: [], sourceMap: {}, warnings: [] };
+
+function loadBuildState() {
+  try {
+    lastBuildState = JSON.parse(fs.readFileSync(BUILD_STATE_FILE, 'utf8'));
+  } catch {}
+}
+
+// 소스맵 역추적: _app.fl 라인 번호 → { file, line } (pages/*.flx 내 상대 라인)
+function resolveSourceLine(lineNum) {
+  const map = lastBuildState.sourceMap || {};
+  for (const [range, file] of Object.entries(map)) {
+    const [s, e] = range.split('-').map(Number);
+    if (lineNum >= s && lineNum <= e) {
+      return { file, line: lineNum - s + 1 };
+    }
+  }
+  return null;
+}
+
+// 에러 출력에서 "at line N, col M" → 원본 파일 위치로 치환
+function translateLines(msg) {
+  return msg.replace(/at line (\d+), col (\d+)/g, (match, l, c) => {
+    const src = resolveSourceLine(Number(l));
+    if (src) return `at line ${src.line}, col ${c} \x1b[36m← ${src.file}:${src.line}\x1b[0m`;
+    return match;
+  });
+}
+
+// ── 브라우저 에러 로그 (AI 조회용) ───────────────────────────
+const errorLog = [];
+const MAX_ERRORS = 50;
+
+function addError(entry) {
+  errorLog.unshift({ ...entry, time: new Date().toISOString() });
+  if (errorLog.length > MAX_ERRORS) errorLog.pop();
+  // 터미널 출력 — Island 에러는 별도 색상
+  if (entry.type === 'island') {
+    console.log(`\x1b[35m[island error]\x1b[0m ${entry.message}`);
+    if (entry.source) console.log(`  phase: ${entry.source}`);
+    if (entry.stack && entry.stack !== 'undefined') {
+      const line = entry.stack.split('\n')[1];
+      if (line) console.log(`  ${line.trim()}`);
+    }
+  } else {
+    const color = entry.type === 'error' ? '\x1b[31m' : '\x1b[33m';
+    console.log(`${color}[browser ${entry.type}]\x1b[0m ${entry.message}`);
+    if (entry.source) console.log(`  at ${entry.source}:${entry.line}`);
+  }
+}
+
+// ── HMR + Error 서버 (포트 40851) ────────────────────────────
+const hmrServer = http.createServer((req, res) => {
+  const cors = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  };
+
+  // CORS preflight
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, cors); res.end(); return;
+  }
+
+  // HMR SSE
+  if (req.url === '/~hmr') {
+    res.writeHead(200, { ...cors,
+      'Content-Type':  'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection':    'keep-alive',
+    });
+    res.write('data: connected\n\n');
+    hmrClients.push(res);
+    req.on('close', () => {
+      hmrClients = hmrClients.filter(c => c !== res);
+    });
+    return;
+  }
+
+  // 브라우저 에러 수집 (POST /~errors)
+  if (req.url === '/~errors' && req.method === 'POST') {
+    let body = '';
+    req.on('data', d => body += d);
+    req.on('end', () => {
+      try {
+        const entry = JSON.parse(body);
+        addError(entry);
+        res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
+        res.end('{"ok":true}');
+      } catch {
+        res.writeHead(400, cors); res.end();
+      }
+    });
+    return;
+  }
+
+  // 에러 목록 조회 (GET /~errors) — Claude가 curl로 확인
+  if (req.url === '/~errors' && req.method === 'GET') {
+    res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(errorLog, null, 2));
+    return;
+  }
+
+  // 에러 초기화 (DELETE /~errors)
+  if (req.url === '/~errors' && req.method === 'DELETE') {
+    errorLog.length = 0;
+    res.writeHead(200, cors); res.end('{"ok":true}');
+    return;
+  }
+
+  // AI 통합 상태 조회 (GET /~ai) — curl로 현재 앱 상태 전체 파악
+  if (req.url === '/~ai' && req.method === 'GET') {
+    const state = {
+      build: {
+        ok:       lastBuildState.ok,
+        time:     lastBuildState.time,
+        warnings: lastBuildState.warnings || [],
+      },
+      routes:   (lastBuildState.routes || []).map(r => r.route),
+      helpers:  lastBuildState.helpers || [],
+      sourceMap: lastBuildState.sourceMap || {},
+      browserErrors: errorLog.slice(0, 10),
+      islandErrors: errorLog.filter(e => e.type === 'island').slice(0, 5),
+      tip: [
+        'POST http://localhost:40851/~errors  — 브라우저 에러 수집',
+        'DELETE http://localhost:40851/~errors — 에러 초기화',
+        'GET http://localhost:40850/<route>   — 앱 접근',
+      ],
+    };
+    res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(state, null, 2));
+    return;
+  }
+
+  res.writeHead(404, cors); res.end();
+});
+
+function hmrReload(type = 'reload') {
+  const dead = [];
+  for (const client of hmrClients) {
+    try { client.write(`data: ${type}\n\n`); }
+    catch { dead.push(client); }
+  }
+  hmrClients = hmrClients.filter(c => !dead.includes(c));
+  console.log(`[hmr] ${type} → ${hmrClients.length}개 클라이언트`);
+}
+
+// ── 파일 해시 (변경 감지용) ───────────────────────────────────
+function fileHash(filePath) {
+  try {
+    return crypto.createHash('md5')
+      .update(fs.readFileSync(filePath))
+      .digest('hex').slice(0, 8);
+  } catch { return ''; }
+}
+
+function hasChanged(filePath) {
+  const cur  = fileHash(filePath);
+  const prev = fileHashes.get(filePath);
+  fileHashes.set(filePath, cur);
+  return cur !== prev;
+}
+
+// ── CSS 전용 변경 여부 판별 ──────────────────────────────────
+function isCssOnlyChange(changedFile) {
+  // style-compiler.js 또는 style 블록만 있는 .flx
+  if (path.basename(changedFile) === 'style-compiler.js') return true;
+  if (!changedFile.endsWith('.flx')) return false;
+  const content = fs.readFileSync(changedFile, 'utf8');
+  // style 블록만 있고 defn render 없으면 CSS 전용
+  const hasStyle  = content.includes('(style ');
+  const hasRender = content.includes('(defn render');
+  return hasStyle && !hasRender;
+}
+
+// ── 에러 루프 상태 추적 ───────────────────────────────────────
+let lastBuildErrors = new Set();  // 직전 빌드의 에러 메시지 집합
+
+// HANDOFF.airc에 에러 자동 기록
+function recordToAIRC(errors, resolved) {
+  try {
+    const handoffPath = path.join(ROOT, 'HANDOFF.airc');
+    const handoff = JSON.parse(fs.readFileSync(handoffPath, 'utf8'));
+    if (!handoff.auto_errors) handoff.auto_errors = [];
+    const now = new Date().toISOString();
+    for (const msg of errors) {
+      const alreadyOpen = handoff.auto_errors.some(e => e.message === msg && e.status === 'open');
+      if (!alreadyOpen) {
+        handoff.auto_errors.unshift({ time: now, message: msg, status: 'open' });
+      }
+    }
+    for (const msg of resolved) {
+      handoff.auto_errors = handoff.auto_errors.map(e =>
+        e.message === msg ? { ...e, status: 'resolved', resolved_at: now } : e
+      );
+    }
+    // 최근 20개만 유지
+    handoff.auto_errors = handoff.auto_errors.slice(0, 20);
+    fs.writeFileSync(handoffPath, JSON.stringify(handoff, null, 2));
+  } catch {}
+}
+
+// 빌드 에러 파싱 (출력에서 ✗ 패턴 추출)
+function parseBuildErrors(output) {
+  const errors = new Set();
+  for (const line of output.split('\n')) {
+    const m = line.match(/✗.*—\s*(.+)/);
+    if (m) errors.add(m[1].trim());
+    // 파서 에러
+    const p = line.match(/Unexpected character.+at line \d+/);
+    if (p) errors.add(p[0]);
+  }
+  return errors;
+}
+
+// ── 빌드 ──────────────────────────────────────────────────────
+function build() {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    let output = '';
+    const p = cp.spawn('node', [BUILD_JS], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    p.stdout.on('data', d => { const s = d.toString(); process.stdout.write(s); output += s; });
+    p.stderr.on('data', d => { const s = d.toString(); process.stderr.write(s); output += s; });
+    p.on('close', code => {
+      console.log(`[dev] 빌드 ${Date.now() - start}ms`);
+      if (code === 0) {
+        loadBuildState();
+        // 빌드 성공 시 에러 델타 계산
+        const currentErrors = parseBuildErrors(output);
+        const resolved = [...lastBuildErrors].filter(e => !currentErrors.has(e));
+        const newErrors = [...currentErrors].filter(e => !lastBuildErrors.has(e));
+        if (resolved.length > 0) {
+          console.log(`\x1b[32m[loop] ✅ 해결됨:\x1b[0m ${resolved.join(', ')}`);
+        }
+        if (newErrors.length > 0) {
+          console.log(`\x1b[31m[loop] ❌ 새 오류:\x1b[0m ${newErrors.join(', ')}`);
+        }
+        if (resolved.length > 0 && newErrors.length === 0) {
+          console.log(`\x1b[32m[loop] 🎉 모든 오류 해결 — 루프 완료\x1b[0m`);
+        }
+        if (resolved.length > 0 || newErrors.length > 0) {
+          recordToAIRC(newErrors, resolved);
+        }
+        lastBuildErrors = currentErrors;
+        resolve();
+      } else {
+        reject(new Error(`build exit ${code}`));
+      }
+    });
+  });
+}
+
+// ── 서버 시작 (포트 오픈 감지) ────────────────────────────────
+function startServer() {
+  return new Promise((resolve) => {
+    if (serverProc) { serverProc.kill('SIGTERM'); serverProc = null; }
+
+    serverProc = cp.spawn('node', [RUNTIME, 'run', APP_FL], {
+      cwd: ROOT, stdio: 'pipe',
+    });
+
+    // stdout/stderr 출력 + 포트 오픈 감지
+    let runtimeOk = false;
+    const handleOutput = (raw) => {
+      // 런타임 파서 에러 감지 (stdout + stderr 공통)
+      if (raw.includes('Unexpected character') || raw.includes('실행 오류')) {
+        const errLines = raw.split('\n').filter(l => l.includes('Unexpected character'));
+        const newErrors = errLines.map(l => l.replace(/\x1b\[[0-9;]*m/g, '').trim()).filter(Boolean);
+        if (newErrors.length > 0) {
+          newErrors.forEach(e => lastBuildErrors.add(e));
+          recordToAIRC(newErrors, []);
+          console.log(`\x1b[31m[loop] ❌ 런타임 에러:\x1b[0m ${newErrors.join(' | ')}`);
+        }
+      }
+    };
+    serverProc.stdout.on('data', d => {
+      const raw = d.toString();
+      const msg = translateLines(raw);
+      process.stdout.write(msg);
+      handleOutput(raw);
+      if (msg.includes('listening') || msg.includes('server listening')) {
+        runtimeOk = true;
+        // 정상 기동 → 이전 런타임 에러 해결 체크
+        const runtimeErrors = [...lastBuildErrors].filter(e => e.includes('Unexpected character'));
+        if (runtimeErrors.length > 0) {
+          console.log(`\x1b[32m[loop] ✅ 런타임 에러 해결됨\x1b[0m`);
+          recordToAIRC([], runtimeErrors);
+          runtimeErrors.forEach(e => lastBuildErrors.delete(e));
+        }
+        resolve();
+      }
+    });
+    serverProc.stderr.on('data', d => {
+      const raw = d.toString();
+      process.stderr.write(translateLines(raw));
+      handleOutput(raw);
+    });
+    serverProc.on('exit', (code, signal) => {
+      if (signal !== 'SIGTERM') console.log(`[dev] 서버 종료 (code=${code})`);
+    });
+
+    // 안전망: 3초 후 무조건 resolve
+    setTimeout(resolve, 3000);
+  });
+}
+
+// ── 리빌드 핸들러 ─────────────────────────────────────────────
+async function rebuild(changedFile) {
+  if (!hasChanged(changedFile)) {
+    console.log(`[dev] 변경 없음 (캐시 일치): ${path.relative(ROOT, changedFile)}`);
+    return;
+  }
+
+  console.log(`\n[dev] 변경: ${path.relative(ROOT, changedFile)}`);
+
+  // CSS 전용 변경 → 빌드만, 서버 재시작 없이 CSS reload
+  if (isCssOnlyChange(changedFile)) {
+    console.log('[dev] CSS 전용 변경 — 빌드만 실행');
+    try {
+      await build();
+      hmrReload('css-reload');  // 특수 신호 (향후 CSS만 교체 가능)
+    } catch (e) { console.error('[dev] 빌드 실패:', e.message); }
+    return;
+  }
+
+  // 일반 변경 → 빌드 + 서버 재시작
+  console.log('[dev] 빌드 중...');
+  try {
+    const start = Date.now();
+    await build();
+    console.log('[dev] 서버 재시작...');
+    await startServer();
+    const elapsed = Date.now() - start;
+    console.log(`[dev] ✅ 재시작 완료 ${elapsed}ms`);
+    hmrReload();
+  } catch (e) {
+    console.error('[dev] 실패:', e.message);
+  }
+}
+
+// ── 파일 감시 ─────────────────────────────────────────────────
+function watchAll() {
+  const dirs = [PAGES_DIR, ROOT];
+  const collectSubDirs = (dir) => {
+    try {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules') {
+          dirs.push(path.join(dir, e.name));
+          collectSubDirs(path.join(dir, e.name));
+        }
+      }
+    } catch {}
+  };
+  collectSubDirs(PAGES_DIR);
+
+  const watched = new Set();
+  for (const dir of dirs) {
+    if (watched.has(dir)) continue;
+    watched.add(dir);
+    try {
+      fs.watch(dir, (event, filename) => {
+        if (!filename) return;
+        if (!filename.endsWith('.flx') && !filename.endsWith('.js')) return;
+        if (filename.includes('_app') || filename.startsWith('dev-server')) return;
+        const full = path.join(dir, filename);
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => rebuild(full), 250);  // 300→250ms
+      });
+    } catch (e) { console.warn(`[dev] watch 실패 ${dir}:`, e.message); }
+  }
+  console.log(`[dev] 감시 중: ${watched.size}개 디렉토리`);
+}
+
+// ── 초기 해시 스냅샷 ──────────────────────────────────────────
+function snapshotHashes() {
+  function scan(dir) {
+    try {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory() && !e.name.startsWith('.')) scan(full);
+        else if (e.name.endsWith('.flx') || e.name.endsWith('.js')) {
+          fileHashes.set(full, fileHash(full));
+        }
+      }
+    } catch {}
+  }
+  scan(PAGES_DIR);
+  scan(ROOT);
+}
+
+// ── 메인 ──────────────────────────────────────────────────────
+(async () => {
+  console.log('[dev] FL-Front 개발 서버 시작...');
+
+  hmrServer.listen(HMR_PORT, () =>
+    console.log(`[hmr] SSE → http://localhost:${HMR_PORT}/~hmr`)
+  );
+
+  hmrServer.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[hmr] 포트 ${HMR_PORT} 이미 사용 중 — 기존 dev-server 프로세스를 종료 후 재시작하세요`);
+      process.exit(1);
+    }
+  });
+
+  snapshotHashes();
+
+  try { await build(); } catch (e) {
+    console.error('[dev] 초기 빌드 실패:', e.message);
+    process.exit(1);
+  }
+
+  await startServer();
+  watchAll();
+
+  function shutdown() {
+    console.log('\n[dev] 종료');
+    if (serverProc) {
+      serverProc.kill('SIGTERM');
+      setTimeout(() => { if (serverProc && !serverProc.killed) serverProc.kill('SIGKILL'); }, 2000);
+    }
+    hmrServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 3000);
+  }
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+})();

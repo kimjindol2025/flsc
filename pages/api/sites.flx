@@ -1,0 +1,19 @@
+; pages/api/sites.flx — GET /api/sites, POST /api/sites
+
+(load "db.fl")
+
+(defn render [$req]
+  (try
+    (server-json {"ok" true "sites" (site-list)} 200)
+    (catch $e (server-json {"error" (str $e)} 500))))
+
+(defn render_post [req]
+  (try
+    (let [$body   (get req "body")
+          $domain (str-trim (or (get $body "domain") ""))
+          $name   (str-trim (or (get $body "name") ""))]
+      (if (= $domain "")
+        (server-json {"error" "domain 필수"} 400)
+        (let [$site (site-add $domain $name)]
+          (server-json $site 201))))
+    (catch $e (server-json {"error" (str $e)} 500))))
