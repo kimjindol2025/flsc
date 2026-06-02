@@ -37,8 +37,13 @@
           (str (str-slice $base 0 $last-slash) "/" $href)))))
 
 (defn clean-url [$url]
-  (let [$hash (str-index-of $url "#")]
-    (if (>= $hash 0) (str-slice $url 0 $hash) $url)))
+  (let [$hash    (str-index-of $url "#")
+        $no-hash (if (>= $hash 0) (str-slice $url 0 $hash) $url)
+        $len     (length $no-hash)]
+    ; 트레일링 슬래시 제거 (http://host/ → http://host) — len>8로 "https://" 보호
+    (if (and (> $len 8) (str-ends-with $no-hash "/"))
+      (str-slice $no-hash 0 (- $len 1))
+      $no-hash)))
 
 ; ── 링크 추출 ──────────────────────────────────────────────
 
@@ -62,9 +67,10 @@
 
 (defn collect-links [$base-url $html]
   (let [$hrefs (extract-hrefs $html)]
+    ; $href-item: 람다 파라미터를 $h로 쓰면 _layout.flx의 전역 HTML 헬퍼 h와 충돌함
     (filter (fn [$u] (and (not (= $u "")) (same-domain? $base-url $u)))
-      (map (fn [$h]
-        (clean-url (normalize-url $base-url $h)))
+      (map (fn [$href-item]
+        (clean-url (normalize-url $base-url $href-item)))
         $hrefs))))
 
 ; ── 페이지 크롤 ────────────────────────────────────────────
@@ -104,7 +110,7 @@
   (try
     (do
       (queue-reset $site-id)
-      (queue-add $site-id $root-url 0)
+      (queue-add $site-id (clean-url $root-url) 0)
       (crawl-loop $site-id 0 MAX_PAGES)
       (site-stats $site-id))
     (catch $e
