@@ -1,0 +1,17 @@
+; crawl-runner.fl — 독립 프로세스 크롤러
+; API 서버(큰 힙)가 아닌 깨끗한 작은 힙에서 크롤+색인 실행.
+; 환경변수 FLSC_SITE, FLSC_URL 로 대상 전달.
+; 실행: cd /root/kim/flsc && FLSC_SITE=.. FLSC_URL=.. node <bootstrap> run crawl-runner.fl
+
+(load "db.fl")
+(load "indexer.fl")
+(load "crawler.fl")
+
+(define SID (fl-env-get "FLSC_SITE"))
+(define URL (fl-env-get "FLSC_URL"))
+
+(if (or (not SID) (not URL))
+  (println "ERR: FLSC_SITE/FLSC_URL 필요")
+  (do
+    (crawl-site SID URL)
+    (println "CRAWL_DONE")))

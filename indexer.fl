@@ -44,8 +44,8 @@
 
 ; ── 페이지 파싱 ────────────────────────────────────────────
 
-; BODY_SCAN: strip-tags 입력 상한 (전체 HTML strip은 큰 힙에서 매우 느림)
-(define BODY_SCAN 6000)
+; BODY_SCAN: strip-tags 입력 상한 (전체 HTML strip은 큰 힙에서 GC 폭발 → 느림)
+(define BODY_SCAN 2500)
 
 (defn parse-page [$html]
   (let [$title (str-trim (idx-between $html "<title>" "</title>"))

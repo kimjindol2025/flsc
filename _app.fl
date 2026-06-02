@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-02T23:33:19.446Z
+; 생성: 2026-06-02T23:44:23.346Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -978,209 +978,24 @@ window.addEventListener('popstate',function(e){
 
 ; ── pages/api/sites/[id]/crawl.flx ──
 ; pages/api/sites/[id]/crawl.flx — POST /api/sites/:id/crawl
+; 크롤은 별도 프로세스(crawl-runner.fl)에 위임 — API 서버의 큰 힙에서
+; 직접 크롤하면 GC 폭발로 22배 느림(44초 vs 2초). 작은 힙 프로세스로 격리.
 
 ; (load already inlined)
-; ── inlined: indexer.fl ──
-; indexer.fl — HTML 파싱 + 색인 저장
 
-; ── HTML 파서 헬퍼 ─────────────────────────────────────────
+(define FLSC_BOOTSTRAP "/root/freelang-v11/bootstrap.js")
+(define FLSC_DIR "/root/kim/flsc")
 
-; open/close 위치를 원본에서 직접 찾아 콘텐츠만 슬라이스.
-; (기존엔 $start부터 끝까지 전체를 복사 → 48KB HTML에서 GC 폭발로 5초+)
-(defn idx-between [$text $open $close]
-  (let [$i1 (str-index-of $text $open)]
-    (if (< $i1 0)
-      ""
-      (let [$start (+ $i1 (length $open))
-            $i2    (str-index-of $text $close)]
-        (if (or (< $i2 0) (< $i2 $start))
-          ""
-          (str-trim (str-slice $text $start $i2)))))))
-
-(defn idx-attr [$tag $attr]
-  (let [$pat (str $attr "=\"")]
-    (let [$idx (str-index-of $tag $pat)]
-      (if (< $idx 0)
-        (let [$pat2 (str $attr "='")]
-          (let [$idx2 (str-index-of $tag $pat2)]
-            (if (< $idx2 0) ""
-              (let [$s2 (+ $idx2 (length $pat2))
-                    $r2 (str-slice $tag $s2 (length $tag))
-                    $e2 (str-index-of $r2 "'")]
-                (if (< $e2 0) "" (str-slice $r2 0 $e2))))))
-        (let [$start (+ $idx (length $pat))
-              $rest  (str-slice $tag $start (length $tag))
-              $end   (str-index-of $rest "\"")]
-          (if (< $end 0) "" (str-slice $rest 0 $end)))))))
-
-; HTML 태그 제거 → 순수 텍스트 (간단 버전)
-(defn strip-tags [$html]
-  (let [$parts (str-split $html "<")]
-    (if (<= (length $parts) 1)
-      $html
-      (str-trim (str-join " "
-        (map (fn [$p]
-          (let [$idx (str-index-of $p ">")]
-            (if (< $idx 0) $p
-              (str-trim (str-slice $p (+ $idx 1) (length $p))))))
-          $parts))))))
-
-; ── 페이지 파싱 ────────────────────────────────────────────
-
-; BODY_SCAN: strip-tags 입력 상한 (전체 HTML strip은 큰 힙에서 매우 느림)
-(define BODY_SCAN 6000)
-
-(defn parse-page [$html]
-  (let [$title (str-trim (idx-between $html "<title>" "</title>"))
-        $desc-tag (idx-between $html "name=\"description\"" ">")
-        $desc  (idx-attr (str "x" $desc-tag) "content")
-        $h1    (str-trim (strip-tags (idx-between $html "<h1" "</h1>")))
-        ; <body> 시작부터 BODY_SCAN자만 슬라이스 → strip (전체 body 복사 회피)
-        $bstart (str-index-of $html "<body")
-        $bsrc   (if (< $bstart 0)
-                  (str-slice $html 0 BODY_SCAN)
-                  (str-slice $html $bstart (min (+ $bstart BODY_SCAN) (length $html))))
-        $body  (str-trim (strip-tags $bsrc))]
-    {"title" $title "description" $desc "h1" $h1 "body" $body}))
-
-; ── 색인 저장 ──────────────────────────────────────────────
-
-(defn index-page [$site-id $url $html $status]
-  (try
-    (let [$tp     (now-ms)
-          $parsed (parse-page $html)
-          $tp2    (now-ms)
-          $title  (get $parsed "title")
-          $desc   (get $parsed "description")
-          $h1     (get $parsed "h1")
-          $body   (get $parsed "body")]
-      (page-save $site-id $url $title $desc $h1 $body $status)
-      (println (str "[T2] parse=" (- $tp2 $tp) "ms save=" (- (now-ms) $tp2) "ms"))
-      {"ok" true "title" $title "url" $url})
-    (catch $e
-      (println (str "[ERROR] index-page: " $e))
-      {"ok" false "error" (str $e)})))
-; ── end: indexer.fl ──
-; ── inlined: crawler.fl ──
-; crawler.fl — HTTP 크롤러 (URL 큐 기반, 동일 도메인)
-
-(define MAX_DEPTH 2)
-(define MAX_PAGES 20)
-
-; ── URL 헬퍼 ──────────────────────────────────────────────
-
-(defn url-origin [$url]
-  (let [$no-proto (if (str-starts-with $url "https://")
-                    (str-slice $url 8 (length $url))
-                    (if (str-starts-with $url "http://")
-                      (str-slice $url 7 (length $url))
-                      $url))
-        $slash (str-index-of $no-proto "/")]
-    (if (< $slash 0)
-      $url
-      (let [$host (str-slice $no-proto 0 $slash)
-            $proto (if (str-starts-with $url "https://") "https://" "http://")]
-        (str $proto $host)))))
-
-(defn same-domain? [$base-url $url]
-  (let [$base-origin (url-origin $base-url)]
-    (str-starts-with $url $base-origin)))
-
-(defn normalize-url [$base $href]
-  (cond
-    (str-starts-with $href "http://")  $href
-    (str-starts-with $href "https://") $href
-    (str-starts-with $href "//")       (str "http:" $href)
-    (str-starts-with $href "/")        (str (url-origin $base) $href)
-    (str-starts-with $href "#")        ""
-    (str-starts-with $href "mailto:")  ""
-    (str-starts-with $href "javascript:") ""
-    true
-      (let [$last-slash (str-index-of $base "/")]
-        (if (< $last-slash 0) (str $base "/" $href)
-          (str (str-slice $base 0 $last-slash) "/" $href)))))
-
-(defn clean-url [$url]
-  (let [$hash    (str-index-of $url "#")
-        $no-hash (if (>= $hash 0) (str-slice $url 0 $hash) $url)
-        $len     (length $no-hash)]
-    ; 트레일링 슬래시 제거 (http://host/ → http://host) — len>8로 "https://" 보호
-    (if (and (> $len 8) (str-ends-with $no-hash "/"))
-      (str-slice $no-hash 0 (- $len 1))
-      $no-hash)))
-
-; ── 링크 추출 ──────────────────────────────────────────────
-
-(defn extract-hrefs [$html]
-  (let [$parts (str-split $html "href=")]
-    (if (<= (length $parts) 1)
-      []
-      (filter (fn [$u] (not (= $u "")))
-        (map (fn [$p]
-          (cond
-            (str-starts-with $p "\"")
-              (let [$rest (str-slice $p 1 (length $p))
-                    $end  (str-index-of $rest "\"")]
-                (if (< $end 0) "" (str-slice $rest 0 $end)))
-            (str-starts-with $p "'")
-              (let [$rest (str-slice $p 1 (length $p))
-                    $end  (str-index-of $rest "'")]
-                (if (< $end 0) "" (str-slice $rest 0 $end)))
-            true ""))
-          (rest $parts))))))
-
-(defn collect-links [$base-url $html]
-  (let [$hrefs (extract-hrefs $html)]
-    ; $href-item: 람다 파라미터를 $h로 쓰면 _layout.flx의 전역 HTML 헬퍼 h와 충돌함
-    (filter (fn [$u] (and (not (= $u "")) (same-domain? $base-url $u)))
-      (map (fn [$href-item]
-        (clean-url (normalize-url $base-url $href-item)))
-        $hrefs))))
-
-; ── 페이지 크롤 ────────────────────────────────────────────
-
-(defn crawl-one [$site-id $q-id $url $depth]
-  (try
-    (let [$res  (http-get $url)
-          $s    (get $res "status")
-          $body (get $res "body")]
-      (do
-        (queue-done $q-id)
-        (index-page $site-id $url $body $s)
-        (if (and (= $s 200) (< $depth MAX_DEPTH))
-          (let [$links (collect-links $url $body)]
-            (do
-              (map (fn [$link] (queue-add $site-id $link (+ $depth 1))) $links)
-              (length $links)))
-          0)))
-    (catch $e
-      (queue-error $q-id)
-      (println (str "[WARN] crawl-one " $url ": " $e))
-      0)))
-
-; ── 사이트 크롤 (큐 소진까지 순환) ──────────────────────────
-
-(defn crawl-loop [$site-id $count $max]
-  (if (>= $count $max)
-    (println (str "[INFO] crawl limit reached: " $count))
-    (let [$next (queue-next $site-id)]
-      (if (not $next)
-        (println (str "[INFO] crawl complete: " $count " pages"))
-        (do
-          (crawl-one $site-id (get $next "id") (get $next "url") (get $next "depth"))
-          (crawl-loop $site-id (+ $count 1) $max))))))
-
-(defn crawl-site [$site-id $root-url]
-  (try
-    (do
-      (queue-reset $site-id)
-      (queue-add $site-id (clean-url $root-url) 0)
-      (crawl-loop $site-id 0 MAX_PAGES)
-      (site-stats $site-id))
-    (catch $e
-      (println (str "[ERROR] crawl-site: " $e))
-      {"ok" false "error" (str $e)})))
-; ── end: crawler.fl ──
+; shell injection 방어: http(s) URL + 셸 메타문자 차단
+(defn flsc-meta? [$u $ch] (>= (str-index-of $u $ch) 0))
+(defn safe-url? [$u]
+  (and (or (str-starts-with $u "http://") (str-starts-with $u "https://"))
+       (not (flsc-meta? $u " "))  (not (flsc-meta? $u ";"))
+       (not (flsc-meta? $u "&"))  (not (flsc-meta? $u "|"))
+       (not (flsc-meta? $u "`"))  (not (flsc-meta? $u "$"))
+       (not (flsc-meta? $u "("))  (not (flsc-meta? $u ")"))
+       (not (flsc-meta? $u "<"))  (not (flsc-meta? $u ">"))
+       (not (flsc-meta? $u "'"))  (not (flsc-meta? $u "\""))))
 
 (defn page_api_sites_id_crawl__inner [req]
   (server-json {"error" "POST only"} 405))
@@ -1191,10 +1006,14 @@ window.addEventListener('popstate',function(e){
           $site (site-get $id)]
       (if (not $site)
         (server-json {"error" "Not found"} 404)
-        (let [$body  (get req "body")
-              $url   (str-trim (or (get $body "url") (str "http://" (get $site "domain"))))
-              $stats (crawl-site $id $url)]
-          (server-json {"ok" true "stats" $stats "start_url" $url} 200))))
+        (let [$body (get req "body")
+              $url  (str-trim (or (get $body "url") (str "http://" (get $site "domain"))))]
+          (if (not (safe-url? $url))
+            (server-json {"error" "유효하지 않은 URL (http/https + 셸 메타문자 불가)"} 400)
+            (let [$cmd (str "cd " FLSC_DIR " && FLSC_SITE=" $id " FLSC_URL='" $url
+                            "' node " FLSC_BOOTSTRAP " run crawl-runner.fl")]
+              (shell-exec $cmd)
+              (server-json {"ok" true "stats" (site-stats $id) "start_url" $url} 200))))))
     (catch $e (server-json {"error" (str $e)} 500))))
 (defn page_api_sites_id_crawl [req]
   (try (page_api_sites_id_crawl__inner req)
