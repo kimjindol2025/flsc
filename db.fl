@@ -82,9 +82,9 @@
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                [$id $site-id $url $title $desc $h1 $body $status])
       (catch $e
-        (db-exec FLSC_DB "UPDATE pages SET title=?, description=?, h1=?, body_text=?, status_code=?, crawled_at=datetime('now')
+        (db-exec FLSC_DB "UPDATE pages SET site_id=?, title=?, description=?, h1=?, body_text=?, status_code=?, crawled_at=datetime('now')
                      WHERE url=?"
-                 [$title $desc $h1 $body $status $url])))
+                 [$site-id $title $desc $h1 $body $status $url])))
     true))
 
 (defn page-search [$query $site-id]

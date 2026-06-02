@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-02T19:32:14.122Z
+; 생성: 2026-06-02T23:33:19.446Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -910,9 +910,9 @@ window.addEventListener('popstate',function(e){
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                [$id $site-id $url $title $desc $h1 $body $status])
       (catch $e
-        (db-exec FLSC_DB "UPDATE pages SET title=?, description=?, h1=?, body_text=?, status_code=?, crawled_at=datetime('now')
+        (db-exec FLSC_DB "UPDATE pages SET site_id=?, title=?, description=?, h1=?, body_text=?, status_code=?, crawled_at=datetime('now')
                      WHERE url=?"
-                 [$title $desc $h1 $body $status $url])))
+                 [$site-id $title $desc $h1 $body $status $url])))
     true))
 
 (defn page-search [$query $site-id]
@@ -985,14 +985,17 @@ window.addEventListener('popstate',function(e){
 
 ; ── HTML 파서 헬퍼 ─────────────────────────────────────────
 
+; open/close 위치를 원본에서 직접 찾아 콘텐츠만 슬라이스.
+; (기존엔 $start부터 끝까지 전체를 복사 → 48KB HTML에서 GC 폭발로 5초+)
 (defn idx-between [$text $open $close]
-  (let [$idx (str-index-of $text $open)]
-    (if (< $idx 0)
+  (let [$i1 (str-index-of $text $open)]
+    (if (< $i1 0)
       ""
-      (let [$start (+ $idx (length $open))
-            $rest  (str-slice $text $start (length $text))
-            $idx2  (str-index-of $rest $close)]
-        (if (< $idx2 0) "" (str-trim (str-slice $rest 0 $idx2)))))))
+      (let [$start (+ $i1 (length $open))
+            $i2    (str-index-of $text $close)]
+        (if (or (< $i2 0) (< $i2 $start))
+          ""
+          (str-trim (str-slice $text $start $i2)))))))
 
 (defn idx-attr [$tag $attr]
   (let [$pat (str $attr "=\"")]
@@ -1024,24 +1027,35 @@ window.addEventListener('popstate',function(e){
 
 ; ── 페이지 파싱 ────────────────────────────────────────────
 
+; BODY_SCAN: strip-tags 입력 상한 (전체 HTML strip은 큰 힙에서 매우 느림)
+(define BODY_SCAN 6000)
+
 (defn parse-page [$html]
   (let [$title (str-trim (idx-between $html "<title>" "</title>"))
         $desc-tag (idx-between $html "name=\"description\"" ">")
         $desc  (idx-attr (str "x" $desc-tag) "content")
         $h1    (str-trim (strip-tags (idx-between $html "<h1" "</h1>")))
-        $body  (str-slice (strip-tags $html) 0 2000)]
+        ; <body> 시작부터 BODY_SCAN자만 슬라이스 → strip (전체 body 복사 회피)
+        $bstart (str-index-of $html "<body")
+        $bsrc   (if (< $bstart 0)
+                  (str-slice $html 0 BODY_SCAN)
+                  (str-slice $html $bstart (min (+ $bstart BODY_SCAN) (length $html))))
+        $body  (str-trim (strip-tags $bsrc))]
     {"title" $title "description" $desc "h1" $h1 "body" $body}))
 
 ; ── 색인 저장 ──────────────────────────────────────────────
 
 (defn index-page [$site-id $url $html $status]
   (try
-    (let [$parsed (parse-page $html)
+    (let [$tp     (now-ms)
+          $parsed (parse-page $html)
+          $tp2    (now-ms)
           $title  (get $parsed "title")
           $desc   (get $parsed "description")
           $h1     (get $parsed "h1")
           $body   (get $parsed "body")]
       (page-save $site-id $url $title $desc $h1 $body $status)
+      (println (str "[T2] parse=" (- $tp2 $tp) "ms save=" (- (now-ms) $tp2) "ms"))
       {"ok" true "title" $title "url" $url})
     (catch $e
       (println (str "[ERROR] index-page: " $e))
