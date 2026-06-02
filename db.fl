@@ -87,17 +87,35 @@
                  [$site-id $title $desc $h1 $body $status $url])))
     true))
 
+; 다중 키워드 AND 검색 + 관련도 랭킹.
+; 키워드별: 제목 매칭 +5, 본문 매칭 +1. 모든 키워드가 (제목 OR 본문)에 있어야 매칭.
+; 동적 SQL: 키워드 수만큼 score/where 절과 ? 파라미터를 빌드.
 (defn page-search [$query $site-id]
-  (let [$like (str "%" $query "%")]
-    (if (or (not $site-id) (= $site-id ""))
-      (db-query FLSC_DB "SELECT p.*, s.domain FROM pages p JOIN sites s ON p.site_id=s.id
-                    WHERE p.title LIKE ? OR p.body_text LIKE ?
-                    ORDER BY p.crawled_at DESC LIMIT 20"
-               [$like $like])
-      (db-query FLSC_DB "SELECT p.*, s.domain FROM pages p JOIN sites s ON p.site_id=s.id
-                    WHERE p.site_id=? AND (p.title LIKE ? OR p.body_text LIKE ?)
-                    ORDER BY p.crawled_at DESC LIMIT 20"
-               [$site-id $like $like]))))
+  (let [$kws (filter (fn [$w] (not (= $w ""))) (str-split (str-trim $query) " "))]
+    (if (= (length $kws) 0)
+      []
+      (loop [$rest $kws $score-parts [] $where-parts [] $sp [] $wp []]
+        (if (= (length $rest) 0)
+          (let [$score-sql (str-join " + " $score-parts)
+                $where-sql (str-join " AND " $where-parts)
+                $has-site  (and $site-id (not (= $site-id "")))
+                $site-cl   (if $has-site " AND p.site_id=?" "")
+                $sql (str "SELECT p.*, s.domain, (" $score-sql ") AS score "
+                          "FROM pages p JOIN sites s ON p.site_id=s.id "
+                          "WHERE " $where-sql $site-cl
+                          " ORDER BY score DESC, p.crawled_at DESC LIMIT 20")
+                ; 파라미터 순서 = SQL의 ? 등장 순서: score절(sp) → where절(wp) → site
+                $params (if $has-site
+                          (concat $sp (concat $wp [$site-id]))
+                          (concat $sp $wp))]
+            (db-query FLSC_DB $sql $params))
+          (let [$kw   (first $rest)
+                $like (str "%" $kw "%")]
+            (recur (rest $rest)
+                   (conj $score-parts "(CASE WHEN p.title LIKE ? THEN 5 ELSE 0 END) + (CASE WHEN p.body_text LIKE ? THEN 1 ELSE 0 END)")
+                   (conj $where-parts "(p.title LIKE ? OR p.body_text LIKE ?)")
+                   (conj (conj $sp $like) $like)
+                   (conj (conj $wp $like) $like))))))))
 
 (defn page-list-by-site [$site-id]
   (db-query FLSC_DB "SELECT id, url, title, status_code, crawled_at FROM pages WHERE site_id=? ORDER BY crawled_at DESC LIMIT 50"

@@ -33,8 +33,10 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
 .result-title a:hover{text-decoration:underline}
 .result-url{font-size:.75rem;color:var(--go);margin-bottom:6px;word-break:break-all}
 .result-desc{font-size:.82rem;color:var(--dim);line-height:1.6}
+.result-desc mark{background:rgba(99,102,241,.25);color:#c4b5fd;padding:0 2px;border-radius:2px}
 .result-domain{font-size:.7rem;color:var(--dim);margin-top:6px}
-.empty{text-align:center;padding:60px 20px;color:var(--dim)}
+.empty{text-align:center;padding:60px 20px;color:var(--dim);line-height:1.7}
+.empty a{color:var(--pop)}
 </style>
 </head>
 <body>
@@ -54,31 +56,56 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
   <div id="results"></div>
 </div>
 <script>
+function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function escRe(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
+// 키워드 주변 스니펫 추출 + 하이라이트
+function snippet(text,kws){
+  if(!text) return '';
+  var low=text.toLowerCase();
+  var pos=-1;
+  for(var i=0;i<kws.length;i++){var p=low.indexOf(kws[i].toLowerCase());if(p>=0&&(pos<0||p<pos))pos=p;}
+  var start=pos<0?0:Math.max(0,pos-40);
+  var snip=text.slice(start,start+200);
+  var out=esc(snip);
+  kws.forEach(function(k){
+    if(k) out=out.replace(new RegExp('('+escRe(esc(k))+')','gi'),'<mark>$1</mark>');
+  });
+  return (start>0?'…':'')+out+(start+200<text.length?'…':'');
+}
 function search(){
   var q=document.getElementById('q').value.trim();
   if(!q)return;
+  var kws=q.split(/\s+/).filter(Boolean);
   history.pushState(null,'','/search?q='+encodeURIComponent(q));
+  document.getElementById('results').innerHTML='<div class="empty">검색 중…</div>';
   fetch('/api/search?q='+encodeURIComponent(q))
     .then(function(r){return r.json()})
     .then(function(d){
       var results=d.results||[];
       document.getElementById('meta').innerHTML=
-        d.total>0?'<span>'+d.total+'</span>개 결과 — "'+d.query+'"':'';
+        d.total>0?'<span>'+d.total+'</span>개 결과 — "'+esc(d.query)+'"':'';
       if(!results.length){
-        document.getElementById('results').innerHTML='<div class="empty">검색 결과가 없습니다<br>크롤을 먼저 실행해 색인을 만들어보세요</div>';
+        document.getElementById('results').innerHTML=
+          '<div class="empty"><div style="font-size:1.5rem;margin-bottom:10px">🔍</div>'
+          +'"'+esc(q)+'"에 대한 결과가 없습니다<br><br>'
+          +'<span style="font-size:.8rem">· 키워드를 줄이거나 다른 단어로 시도<br>'
+          +'· 모든 키워드가 포함된 페이지만 표시됩니다 (AND 검색)<br>'
+          +'· 아직 색인 안 된 사이트는 <a href="/" style="color:var(--pop)">대시보드</a>에서 크롤하세요</span></div>';
         return;
       }
       document.getElementById('results').innerHTML=results.map(function(r){
         var title=r.title||r.url;
-        var desc=r.body_text?r.body_text.slice(0,150)+'...':'';
+        var snip=snippet(r.body_text,kws);
         return '<div class="result">'
-          +'<div class="result-title"><a href="'+r.url+'" target="_blank">'+title+'</a></div>'
-          +'<div class="result-url">'+r.url+'</div>'
-          +(desc?'<div class="result-desc">'+desc+'</div>':'')
-          +'<div class="result-domain">'+r.domain+'</div>'
+          +'<div class="result-title"><a href="'+r.url+'" target="_blank">'+esc(title)+'</a>'
+          +(r.score?' <span style="font-size:.65rem;color:var(--dim);font-weight:400">· score '+r.score+'</span>':'')+'</div>'
+          +'<div class="result-url">'+esc(r.url)+'</div>'
+          +(snip?'<div class="result-desc">'+snip+'</div>':'')
+          +'<div class="result-domain">'+esc(r.domain)+'</div>'
           +'</div>';
       }).join('');
-    });
+    })
+    .catch(function(){document.getElementById('results').innerHTML='<div class="empty">검색 오류</div>';});
 }
 var initQ=document.getElementById('q').value.trim();
 if(initQ) search();
