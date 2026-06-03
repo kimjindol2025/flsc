@@ -118,11 +118,31 @@
   (db-exec FLSC_DB "UPDATE pages SET crawled_at=datetime('now') WHERE url=?" [$url])
   true)
 
+; ── 한글 조사 제거 (검색어 stemming) ──────────────────────
+; "수정을"→"수정", "블로그를"→"블로그". 어간 최소 2글자 보존(과매칭 방지).
+(define KO_JOSA_2 ["에서" "에게" "까지" "부터" "으로" "한테" "이나" "라고" "이라" "에는" "이며" "보다" "하는" "되는" "에서의"])
+; 조사 + 흔한 관형형/복수 접미사(된/들/함). 형태소 분석은 아니지만 검색 매칭 폭 확대.
+(define KO_JOSA_1 ["을" "를" "이" "가" "은" "는" "에" "의" "도" "만" "로" "와" "과" "랑" "께" "야" "된" "들" "함"])
+
+(defn ko-strip-josa [$w]
+  (let [$len (length $w)]
+    (cond
+      ; 2글자 조사: 어간 ≥2 → len ≥4
+      (and (>= $len 4)
+           (> (length (filter (fn [$j] (= $j (str-slice $w (- $len 2) $len))) KO_JOSA_2)) 0))
+        (str-slice $w 0 (- $len 2))
+      ; 1글자 조사: 어간 ≥2 → len ≥3
+      (and (>= $len 3)
+           (> (length (filter (fn [$j] (= $j (str-slice $w (- $len 1) $len))) KO_JOSA_1)) 0))
+        (str-slice $w 0 (- $len 1))
+      true $w)))
+
 ; 다중 키워드 AND 검색 + 관련도 랭킹.
 ; 키워드별: 제목 매칭 +5, 본문 매칭 +1. 모든 키워드가 (제목 OR 본문)에 있어야 매칭.
 ; 동적 SQL: 키워드 수만큼 score/where 절과 ? 파라미터를 빌드.
 (defn page-search [$query $site-id]
-  (let [$kws (filter (fn [$w] (not (= $w ""))) (str-split (str-trim $query) " "))]
+  (let [$kws (map ko-strip-josa
+               (filter (fn [$w] (not (= $w ""))) (str-split (str-trim $query) " ")))]
     (if (= (length $kws) 0)
       []
       (loop [$rest $kws $score-parts [] $where-parts [] $sp [] $wp []]
