@@ -93,11 +93,12 @@ function search(){
           +'· 아직 색인 안 된 사이트는 <a href="/" style="color:var(--pop)">대시보드</a>에서 크롤하세요</span></div>';
         return;
       }
-      document.getElementById('results').innerHTML=results.map(function(r){
+      document.getElementById('results').innerHTML=results.map(function(r,i){
         var title=r.title||r.url;
         var snip=snippet(r.body_text,kws);
         return '<div class="result">'
-          +'<div class="result-title"><a href="'+r.url+'" target="_blank">'+esc(title)+'</a>'
+          +'<div class="result-title"><a href="'+r.url+'" target="_blank" '
+          +'onclick="trackClick(\''+esc(q).replace(/'/g,"\\'")+'\',\''+r.url.replace(/'/g,"\\'")+'\','+(i+1)+')">'+esc(title)+'</a>'
           +(r.score?' <span style="font-size:.65rem;color:var(--dim);font-weight:400">· score '+r.score+'</span>':'')+'</div>'
           +'<div class="result-url">'+esc(r.url)+'</div>'
           +(snip?'<div class="result-desc">'+snip+'</div>':'')
@@ -106,6 +107,10 @@ function search(){
       }).join('');
     })
     .catch(function(){document.getElementById('results').innerHTML='<div class="empty">검색 오류</div>';});
+}
+function trackClick(q,url,pos){
+  fetch('/api/click',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({query:q,url:url,position:pos})}).catch(function(){});
 }
 var initQ=document.getElementById('q').value.trim();
 if(initQ) search();

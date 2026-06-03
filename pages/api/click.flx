@@ -1,0 +1,19 @@
+; pages/api/click.flx — POST /api/click — 검색 결과 클릭 추적
+
+(load "db.fl")
+
+(defn render [$req]
+  (server-json {"error" "POST only"} 405))
+
+(defn render_post [req]
+  (try
+    (let [$body (get req "body")
+          $q    (str-trim (or (get $body "query") ""))
+          $url  (str-trim (or (get $body "url") ""))
+          $pos  (or (get $body "position") 0)]
+      (if (or (= $q "") (= $url ""))
+        (server-json {"error" "query/url 필수"} 400)
+        (do
+          (click-log-add $q $url $pos)
+          (server-json {"ok" true} 200))))
+    (catch $e (server-json {"error" (str $e)} 500))))

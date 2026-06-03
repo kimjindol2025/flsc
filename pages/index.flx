@@ -57,6 +57,7 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
     <div class="logo">FLSC <sub>FreeLang Search Console</sub></div>
     <div style="display:flex;gap:8px">
       <a href="/search" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">검색</a>
+      <a href="/stats" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">통계</a>
       <a href="/sites/add" class="btn btn-sm">+ 사이트 등록</a>
     </div>
   </div>

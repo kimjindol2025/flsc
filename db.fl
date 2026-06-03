@@ -37,6 +37,20 @@
   ; Phase B 마이그레이션 (SQLite ALTER는 IF NOT EXISTS 미지원 → 중복 시 catch)
   (db-add-column "pages" "content_hash TEXT")
   (db-add-column "crawl_queue" "lastmod TEXT")
+  ; v0.7 검색 통계 테이블
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS search_log (
+    id           TEXT PRIMARY KEY,
+    query        TEXT NOT NULL,
+    result_count INTEGER DEFAULT 0,
+    ts           TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS click_log (
+    id       TEXT PRIMARY KEY,
+    query    TEXT NOT NULL,
+    url      TEXT NOT NULL,
+    position INTEGER DEFAULT 0,
+    ts       TEXT DEFAULT (datetime('now'))
+  )" [])
   (println "[INFO] flsc FLSC_DB migrated"))
 
 (defn db-add-column [$table $coldef]
@@ -154,6 +168,36 @@
 (defn site-queue-errors [$site-id]
   (db-query FLSC_DB "SELECT url FROM crawl_queue WHERE site_id=? AND status='error' LIMIT 30"
             [$site-id]))
+
+; ── v0.7: 검색 통계 ────────────────────────────────────────
+
+(defn search-log-add [$query $result-count]
+  (db-exec FLSC_DB "INSERT INTO search_log (id, query, result_count) VALUES (?, ?, ?)"
+           [(flsc-id "sl") $query $result-count])
+  true)
+
+(defn click-log-add [$query $url $position]
+  (db-exec FLSC_DB "INSERT INTO click_log (id, query, url, position) VALUES (?, ?, ?, ?)"
+           [(flsc-id "cl") $query $url $position])
+  true)
+
+; 검색어별 집계 (검색수 DESC). CTR은 UI에서 clicks/searches로 계산.
+(defn search-stats []
+  (db-query FLSC_DB "SELECT s.query AS query, COUNT(*) AS searches,
+             CAST(AVG(s.result_count) AS INTEGER) AS avg_results,
+             (SELECT COUNT(*) FROM click_log c WHERE c.query = s.query) AS clicks
+             FROM search_log s GROUP BY s.query ORDER BY searches DESC LIMIT 50" []))
+
+; 요약: 총 검색 / 고유 검색어 / 총 클릭 / 결과0건 검색수
+(defn search-stats-summary []
+  (let [$tot   (db-query FLSC_DB "SELECT COUNT(*) AS c FROM search_log" [])
+        $uniq  (db-query FLSC_DB "SELECT COUNT(DISTINCT query) AS c FROM search_log" [])
+        $clk   (db-query FLSC_DB "SELECT COUNT(*) AS c FROM click_log" [])
+        $zero  (db-query FLSC_DB "SELECT COUNT(*) AS c FROM search_log WHERE result_count = 0" [])]
+    {"total_searches" (get (first $tot)  "c")
+     "unique_queries" (get (first $uniq) "c")
+     "total_clicks"   (get (first $clk)  "c")
+     "zero_results"   (get (first $zero) "c")}))
 
 ; ── 크롤 큐 ───────────────────────────────────────────────
 

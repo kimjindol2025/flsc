@@ -1,7 +1,12 @@
 {
   "ok": true,
-  "time": "2026-06-03T00:13:12.470Z",
+  "time": "2026-06-03T00:20:05.577Z",
   "routes": [
+    {
+      "route": "/api/click",
+      "file": "pages/api/click.flx",
+      "fn": "page_api_click"
+    },
     {
       "route": "/api/search",
       "file": "pages/api/search.flx",
@@ -28,6 +33,11 @@
       "fn": "page_api_sites"
     },
     {
+      "route": "/api/stats",
+      "file": "pages/api/stats.flx",
+      "fn": "page_api_stats"
+    },
+    {
       "route": "/",
       "file": "pages/index.flx",
       "fn": "page_index"
@@ -46,6 +56,11 @@
       "route": "/sites/add",
       "file": "pages/sites/add.flx",
       "fn": "page_sites_add"
+    },
+    {
+      "route": "/stats",
+      "file": "pages/stats.flx",
+      "fn": "page_stats"
     }
   ],
   "helpers": [
@@ -56,15 +71,18 @@
     "_charts.flx"
   ],
   "sourceMap": {
-    "826-1029": "pages/api/search.flx",
-    "1032-1075": "pages/api/sites/[id]/crawl.flx",
-    "1078-1096": "pages/api/sites/[id]/delete.flx",
-    "1099-1120": "pages/api/sites/[id].flx",
-    "1123-1147": "pages/api/sites.flx",
-    "1150-1303": "pages/index.flx",
-    "1306-1425": "pages/search.flx",
-    "1428-1624": "pages/sites/[id].flx",
-    "1627-1712": "pages/sites/add.flx"
+    "826-1082": "pages/api/click.flx",
+    "1085-1101": "pages/api/search.flx",
+    "1104-1147": "pages/api/sites/[id]/crawl.flx",
+    "1150-1168": "pages/api/sites/[id]/delete.flx",
+    "1171-1192": "pages/api/sites/[id].flx",
+    "1195-1219": "pages/api/sites.flx",
+    "1222-1234": "pages/api/stats.flx",
+    "1237-1391": "pages/index.flx",
+    "1394-1518": "pages/search.flx",
+    "1521-1717": "pages/sites/[id].flx",
+    "1720-1788": "pages/sites/add.flx",
+    "1791-1905": "pages/stats.flx"
   },
   "warnings": []
 }

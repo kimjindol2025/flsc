@@ -135,15 +135,18 @@ python3 /home/kimjin/freelang-v11/scripts/check-parens.py pages/mypage.flx
 
 | 경로 | 파일 |
 |------|------|
+| `/api/click` | pages/api/click.flx |
 | `/api/search` | pages/api/search.flx |
 | `/api/sites/:id/crawl` | pages/api/sites/[id]/crawl.flx |
 | `/api/sites/:id/delete` | pages/api/sites/[id]/delete.flx |
 | `/api/sites/:id` | pages/api/sites/[id].flx |
 | `/api/sites` | pages/api/sites.flx |
+| `/api/stats` | pages/api/stats.flx |
 | `/` | pages/index.flx |
 | `/search` | pages/search.flx |
 | `/sites/:id` | pages/sites/[id].flx |
 | `/sites/add` | pages/sites/add.flx |
+| `/stats` | pages/stats.flx |
 
 ## 네이밍 규칙
 

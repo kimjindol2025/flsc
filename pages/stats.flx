@@ -1,0 +1,91 @@
+; pages/stats.flx — 검색 통계 대시보드
+
+(defn render [$req]
+  (server-html """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>검색 통계 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--warn:#f59e0b;--err:#ef4444;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:960px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.logo{font-size:1.2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:28px}
+.stat{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:18px;text-align:center}
+.stat-n{font-size:1.9rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-l{font-size:.7rem;color:var(--dim);margin-top:4px}
+.section-title{font-size:.75rem;font-weight:700;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--rim);border-radius:12px;overflow:hidden}
+th,td{padding:12px 16px;text-align:left;font-size:.85rem}
+th{background:var(--raised);color:var(--dim);font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+td{border-top:1px solid var(--faint)}
+tr:hover td{background:rgba(99,102,241,.04)}
+.q{font-weight:600;color:var(--tx)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.ctr-bar{display:inline-block;height:6px;border-radius:3px;background:var(--go);vertical-align:middle;margin-right:6px}
+.zero{color:var(--err);font-size:.7rem;font-weight:700;background:rgba(239,68,68,.1);padding:2px 7px;border-radius:99px}
+.empty{text-align:center;padding:60px 20px;color:var(--dim);line-height:1.7}
+@media(max-width:600px){.stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span style="color:var(--faint)">/</span>
+    <span class="logo">검색 통계</span>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="stat-n" id="s-total">0</div><div class="stat-l">총 검색</div></div>
+    <div class="stat"><div class="stat-n" id="s-uniq">0</div><div class="stat-l">고유 검색어</div></div>
+    <div class="stat"><div class="stat-n" id="s-clicks">0</div><div class="stat-l">총 클릭</div></div>
+    <div class="stat"><div class="stat-n" id="s-ctr">0%</div><div class="stat-l">평균 CTR</div></div>
+  </div>
+  <div class="section-title">인기 검색어</div>
+  <div id="table-wrap"><div class="empty">로드 중…</div></div>
+</div>
+<script>
+function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function load(){
+  fetch('/api/stats').then(function(r){return r.json()}).then(function(d){
+    var sm=d.summary||{};
+    document.getElementById('s-total').textContent=sm.total_searches||0;
+    document.getElementById('s-uniq').textContent=sm.unique_queries||0;
+    document.getElementById('s-clicks').textContent=sm.total_clicks||0;
+    var ctr=sm.total_searches?Math.round(sm.total_clicks/sm.total_searches*100):0;
+    document.getElementById('s-ctr').textContent=ctr+'%';
+    var qs=d.queries||[];
+    if(!qs.length){
+      document.getElementById('table-wrap').innerHTML=
+        '<div class="empty"><div style="font-size:1.5rem;margin-bottom:10px">📊</div>'
+        +'아직 검색 기록이 없습니다<br><br>'
+        +'<a href="/search" style="color:var(--pop)">검색</a>을 실행하면 통계가 쌓입니다</div>';
+      return;
+    }
+    var rows=qs.map(function(q){
+      var c=q.searches?Math.round(q.clicks/q.searches*100):0;
+      var zero=q.avg_results===0?' <span class="zero">결과 0</span>':'';
+      return '<tr>'
+        +'<td class="q">'+esc(q.query)+zero+'</td>'
+        +'<td class="num">'+q.searches+'</td>'
+        +'<td class="num">'+q.avg_results+'</td>'
+        +'<td class="num">'+q.clicks+'</td>'
+        +'<td class="num"><span class="ctr-bar" style="width:'+Math.max(2,c/2)+'px"></span>'+c+'%</td>'
+        +'</tr>';
+    }).join('');
+    document.getElementById('table-wrap').innerHTML=
+      '<table><thead><tr><th>검색어</th><th class="num">검색수</th><th class="num">평균 결과</th><th class="num">클릭</th><th class="num">CTR</th></tr></thead><tbody>'
+      +rows+'</tbody></table>';
+  }).catch(function(){document.getElementById('table-wrap').innerHTML='<div class="empty">로드 실패</div>';});
+}
+load();
+</script>
+</body>
+</html>
+"""))

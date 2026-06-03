@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-03T00:13:12.413Z
+; 생성: 2026-06-03T00:20:05.520Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -822,8 +822,8 @@ window.addEventListener('popstate',function(e){
           data))
       "</svg>")))
 
-; ── pages/api/search.flx ──
-; pages/api/search.flx — GET /api/search?q=&site=
+; ── pages/api/click.flx ──
+; pages/api/click.flx — POST /api/click — 검색 결과 클릭 추적
 
 ; ── inlined: db.fl ──
 ; db.fl — flsc SQLite 스키마 + CRUD
@@ -865,6 +865,20 @@ window.addEventListener('popstate',function(e){
   ; Phase B 마이그레이션 (SQLite ALTER는 IF NOT EXISTS 미지원 → 중복 시 catch)
   (db-add-column "pages" "content_hash TEXT")
   (db-add-column "crawl_queue" "lastmod TEXT")
+  ; v0.7 검색 통계 테이블
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS search_log (
+    id           TEXT PRIMARY KEY,
+    query        TEXT NOT NULL,
+    result_count INTEGER DEFAULT 0,
+    ts           TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS click_log (
+    id       TEXT PRIMARY KEY,
+    query    TEXT NOT NULL,
+    url      TEXT NOT NULL,
+    position INTEGER DEFAULT 0,
+    ts       TEXT DEFAULT (datetime('now'))
+  )" [])
   (println "[INFO] flsc FLSC_DB migrated"))
 
 (defn db-add-column [$table $coldef]
@@ -983,6 +997,36 @@ window.addEventListener('popstate',function(e){
   (db-query FLSC_DB "SELECT url FROM crawl_queue WHERE site_id=? AND status='error' LIMIT 30"
             [$site-id]))
 
+; ── v0.7: 검색 통계 ────────────────────────────────────────
+
+(defn search-log-add [$query $result-count]
+  (db-exec FLSC_DB "INSERT INTO search_log (id, query, result_count) VALUES (?, ?, ?)"
+           [(flsc-id "sl") $query $result-count])
+  true)
+
+(defn click-log-add [$query $url $position]
+  (db-exec FLSC_DB "INSERT INTO click_log (id, query, url, position) VALUES (?, ?, ?, ?)"
+           [(flsc-id "cl") $query $url $position])
+  true)
+
+; 검색어별 집계 (검색수 DESC). CTR은 UI에서 clicks/searches로 계산.
+(defn search-stats []
+  (db-query FLSC_DB "SELECT s.query AS query, COUNT(*) AS searches,
+             CAST(AVG(s.result_count) AS INTEGER) AS avg_results,
+             (SELECT COUNT(*) FROM click_log c WHERE c.query = s.query) AS clicks
+             FROM search_log s GROUP BY s.query ORDER BY searches DESC LIMIT 50" []))
+
+; 요약: 총 검색 / 고유 검색어 / 총 클릭 / 결과0건 검색수
+(defn search-stats-summary []
+  (let [$tot   (db-query FLSC_DB "SELECT COUNT(*) AS c FROM search_log" [])
+        $uniq  (db-query FLSC_DB "SELECT COUNT(DISTINCT query) AS c FROM search_log" [])
+        $clk   (db-query FLSC_DB "SELECT COUNT(*) AS c FROM click_log" [])
+        $zero  (db-query FLSC_DB "SELECT COUNT(*) AS c FROM search_log WHERE result_count = 0" [])]
+    {"total_searches" (get (first $tot)  "c")
+     "unique_queries" (get (first $uniq) "c")
+     "total_clicks"   (get (first $clk)  "c")
+     "zero_results"   (get (first $zero) "c")}))
+
 ; ── 크롤 큐 ───────────────────────────────────────────────
 
 (defn queue-add [$site-id $url $depth $lastmod]
@@ -1015,6 +1059,33 @@ window.addEventListener('popstate',function(e){
 (db-migrate)
 ; ── end: db.fl ──
 
+(defn page_api_click__inner [req]
+  (server-json {"error" "POST only"} 405))
+
+(defn page_api_click_post__inner [req]
+  (try
+    (let [$body (get req "body")
+          $q    (str-trim (or (get $body "query") ""))
+          $url  (str-trim (or (get $body "url") ""))
+          $pos  (or (get $body "position") 0)]
+      (if (or (= $q "") (= $url ""))
+        (server-json {"error" "query/url 필수"} 400)
+        (do
+          (click-log-add $q $url $pos)
+          (server-json {"ok" true} 200))))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_click [req]
+  (try (page_api_click__inner req)
+    (catch $err (dev-error-page "/api/click" (str $err)))))
+(defn page_api_click_post [req]
+  (try (page_api_click_post__inner req)
+    (catch $err (dev-error-page "/api/click [POST]" (str $err)))))
+
+; ── pages/api/search.flx ──
+; pages/api/search.flx — GET /api/search?q=&site=
+
+; (load already inlined)
+
 (defn page_api_search__inner [req]
   (try
     (let [$q    (str-trim (or (get (get $req "query") "q") ""))
@@ -1022,6 +1093,7 @@ window.addEventListener('popstate',function(e){
       (if (= $q "")
         (server-json {"error" "q 파라미터 필수"} 400)
         (let [$results (page-search $q $site)]
+          (search-log-add $q (length $results))
           (server-json {"ok" true "query" $q "total" (length $results) "results" $results} 200))))
     (catch $e (server-json {"error" (str $e)} 500))))
 (defn page_api_search [req]
@@ -1146,6 +1218,21 @@ window.addEventListener('popstate',function(e){
   (try (page_api_sites_post__inner req)
     (catch $err (dev-error-page "/api/sites [POST]" (str $err)))))
 
+; ── pages/api/stats.flx ──
+; pages/api/stats.flx — GET /api/stats — 검색 통계 집계
+
+; (load already inlined)
+
+(defn page_api_stats__inner [req]
+  (try
+    (server-json {"ok"      true
+                  "summary" (search-stats-summary)
+                  "queries" (search-stats)} 200)
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_stats [req]
+  (try (page_api_stats__inner req)
+    (catch $err (dev-error-page "/api/stats" (str $err)))))
+
 ; ── pages/index.flx ──
 ; pages/index.flx — flsc 대시보드
 
@@ -1206,6 +1293,7 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
     <div class="logo">FLSC <sub>FreeLang Search Console</sub></div>
     <div style="display:flex;gap:8px">
       <a href="/search" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">검색</a>
+      <a href="/stats" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">통계</a>
       <a href="/sites/add" class="btn btn-sm">+ 사이트 등록</a>
     </div>
   </div>
@@ -1398,11 +1486,12 @@ function search(){
           +'· 아직 색인 안 된 사이트는 <a href="/" style="color:var(--pop)">대시보드</a>에서 크롤하세요</span></div>';
         return;
       }
-      document.getElementById('results').innerHTML=results.map(function(r){
+      document.getElementById('results').innerHTML=results.map(function(r,i){
         var title=r.title||r.url;
         var snip=snippet(r.body_text,kws);
         return '<div class="result">'
-          +'<div class="result-title"><a href="'+r.url+'" target="_blank">'+esc(title)+'</a>'
+          +'<div class="result-title"><a href="'+r.url+'" target="_blank" '
+          +'onclick="trackClick(\''+esc(q).replace(/'/g,"\\'")+'\',\''+r.url.replace(/'/g,"\\'")+'\','+(i+1)+')">'+esc(title)+'</a>'
           +(r.score?' <span style="font-size:.65rem;color:var(--dim);font-weight:400">· score '+r.score+'</span>':'')+'</div>'
           +'<div class="result-url">'+esc(r.url)+'</div>'
           +(snip?'<div class="result-desc">'+snip+'</div>':'')
@@ -1411,6 +1500,10 @@ function search(){
       }).join('');
     })
     .catch(function(){document.getElementById('results').innerHTML='<div class="empty">검색 오류</div>';});
+}
+function trackClick(q,url,pos){
+  fetch('/api/click',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({query:q,url:url,position:pos})}).catch(function(){});
 }
 var initQ=document.getElementById('q').value.trim();
 if(initQ) search();
@@ -1694,6 +1787,104 @@ document.getElementById('domain').addEventListener('keydown',function(e){if(e.ke
   (try (page_sites_add__inner req)
     (catch $err (dev-error-page "/sites/add" (str $err)))))
 
+; ── pages/stats.flx ──
+; pages/stats.flx — 검색 통계 대시보드
+
+(defn page_stats__inner [req]
+  (server-html """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>검색 통계 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--warn:#f59e0b;--err:#ef4444;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:960px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.logo{font-size:1.2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:28px}
+.stat{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:18px;text-align:center}
+.stat-n{font-size:1.9rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.stat-l{font-size:.7rem;color:var(--dim);margin-top:4px}
+.section-title{font-size:.75rem;font-weight:700;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--rim);border-radius:12px;overflow:hidden}
+th,td{padding:12px 16px;text-align:left;font-size:.85rem}
+th{background:var(--raised);color:var(--dim);font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+td{border-top:1px solid var(--faint)}
+tr:hover td{background:rgba(99,102,241,.04)}
+.q{font-weight:600;color:var(--tx)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.ctr-bar{display:inline-block;height:6px;border-radius:3px;background:var(--go);vertical-align:middle;margin-right:6px}
+.zero{color:var(--err);font-size:.7rem;font-weight:700;background:rgba(239,68,68,.1);padding:2px 7px;border-radius:99px}
+.empty{text-align:center;padding:60px 20px;color:var(--dim);line-height:1.7}
+@media(max-width:600px){.stats{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span style="color:var(--faint)">/</span>
+    <span class="logo">검색 통계</span>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="stat-n" id="s-total">0</div><div class="stat-l">총 검색</div></div>
+    <div class="stat"><div class="stat-n" id="s-uniq">0</div><div class="stat-l">고유 검색어</div></div>
+    <div class="stat"><div class="stat-n" id="s-clicks">0</div><div class="stat-l">총 클릭</div></div>
+    <div class="stat"><div class="stat-n" id="s-ctr">0%</div><div class="stat-l">평균 CTR</div></div>
+  </div>
+  <div class="section-title">인기 검색어</div>
+  <div id="table-wrap"><div class="empty">로드 중…</div></div>
+</div>
+<script>
+function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function load(){
+  fetch('/api/stats').then(function(r){return r.json()}).then(function(d){
+    var sm=d.summary||{};
+    document.getElementById('s-total').textContent=sm.total_searches||0;
+    document.getElementById('s-uniq').textContent=sm.unique_queries||0;
+    document.getElementById('s-clicks').textContent=sm.total_clicks||0;
+    var ctr=sm.total_searches?Math.round(sm.total_clicks/sm.total_searches*100):0;
+    document.getElementById('s-ctr').textContent=ctr+'%';
+    var qs=d.queries||[];
+    if(!qs.length){
+      document.getElementById('table-wrap').innerHTML=
+        '<div class="empty"><div style="font-size:1.5rem;margin-bottom:10px">📊</div>'
+        +'아직 검색 기록이 없습니다<br><br>'
+        +'<a href="/search" style="color:var(--pop)">검색</a>을 실행하면 통계가 쌓입니다</div>';
+      return;
+    }
+    var rows=qs.map(function(q){
+      var c=q.searches?Math.round(q.clicks/q.searches*100):0;
+      var zero=q.avg_results===0?' <span class="zero">결과 0</span>':'';
+      return '<tr>'
+        +'<td class="q">'+esc(q.query)+zero+'</td>'
+        +'<td class="num">'+q.searches+'</td>'
+        +'<td class="num">'+q.avg_results+'</td>'
+        +'<td class="num">'+q.clicks+'</td>'
+        +'<td class="num"><span class="ctr-bar" style="width:'+Math.max(2,c/2)+'px"></span>'+c+'%</td>'
+        +'</tr>';
+    }).join('');
+    document.getElementById('table-wrap').innerHTML=
+      '<table><thead><tr><th>검색어</th><th class="num">검색수</th><th class="num">평균 결과</th><th class="num">클릭</th><th class="num">CTR</th></tr></thead><tbody>'
+      +rows+'</tbody></table>';
+  }).catch(function(){document.getElementById('table-wrap').innerHTML='<div class="empty">로드 실패</div>';});
+}
+load();
+</script>
+</body>
+</html>
+"""))
+(defn page_stats [req]
+  (try (page_stats__inner req)
+    (catch $err (dev-error-page "/stats" (str $err)))))
+
+(server-get "/api/click" "page_api_click")
+(server-post "/api/click" "page_api_click_post")
 (server-get "/api/search" "page_api_search")
 (server-get "/api/sites/:id/crawl" "page_api_sites_id_crawl")
 (server-post "/api/sites/:id/crawl" "page_api_sites_id_crawl_post")
@@ -1702,10 +1893,12 @@ document.getElementById('domain').addEventListener('keydown',function(e){if(e.ke
 (server-get "/api/sites/:id" "page_api_sites_id")
 (server-get "/api/sites" "page_api_sites")
 (server-post "/api/sites" "page_api_sites_post")
+(server-get "/api/stats" "page_api_stats")
 (server-get "/" "page_index")
 (server-get "/search" "page_search")
 (server-get "/sites/:id" "page_sites_id")
 (server-get "/sites/add" "page_sites_add")
+(server-get "/stats" "page_stats")
 (server-get "/*" "not_found_handler")
 
 (println "FL-Front v0.1 — http://localhost:40910")

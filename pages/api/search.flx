@@ -9,5 +9,6 @@
       (if (= $q "")
         (server-json {"error" "q 파라미터 필수"} 400)
         (let [$results (page-search $q $site)]
+          (search-log-add $q (length $results))
           (server-json {"ok" true "query" $q "total" (length $results) "results" $results} 200))))
     (catch $e (server-json {"error" (str $e)} 500))))
