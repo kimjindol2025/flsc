@@ -1,0 +1,87 @@
+; pages/synonyms.flx — 동의어 사전 관리
+
+(defn render [$req]
+  (server-html """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>동의어 사전 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--err:#ef4444;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:760px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.logo{font-size:1.2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.intro{font-size:.82rem;color:var(--dim);margin-bottom:20px;line-height:1.6}
+.add-form{display:flex;gap:8px;margin-bottom:28px}
+.add-form input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:10px;padding:12px 16px;font-size:.9rem;font-family:inherit;outline:none;transition:border-color .2s}
+.add-form input:focus{border-color:var(--pop)}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:10px;padding:12px 22px;font-size:.9rem;font-weight:700;cursor:pointer;transition:opacity .2s}
+.btn:hover{opacity:.9}
+.section-title{font-size:.75rem;font-weight:700;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
+.group{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:16px;margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.chip{background:rgba(99,102,241,.12);border:1px solid rgba(99,102,241,.25);color:#c4b5fd;border-radius:99px;padding:4px 12px;font-size:.82rem;font-weight:600}
+.eq{color:var(--dim);font-size:.85rem}
+.del{margin-left:auto;background:none;border:1px solid var(--faint);color:var(--dim);border-radius:8px;padding:5px 12px;font-size:.75rem;cursor:pointer;transition:all .2s}
+.del:hover{border-color:var(--err);color:var(--err)}
+.empty{text-align:center;padding:50px 20px;color:var(--dim);line-height:1.6}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--go);color:#fff;padding:12px 18px;border-radius:10px;font-size:.85rem;font-weight:600;display:none;z-index:99}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span style="color:var(--faint)">/</span>
+    <span class="logo">동의어 사전</span>
+  </div>
+  <div class="intro">같은 그룹의 단어는 검색 시 서로 매칭됩니다. 예: <b style="color:var(--tx)">프리랭 = freelang</b> 그룹이 있으면 "프리랭" 검색에 "freelang" 색인도 잡힙니다. (한글↔영문 표기 차이 해결)</div>
+  <div class="add-form">
+    <input id="terms" placeholder="동의어들을 쉼표로 구분: 프리랭, freelang, 프리랭귀지" onkeydown="if(event.key==='Enter')add()">
+    <button class="btn" onclick="add()">그룹 추가</button>
+  </div>
+  <div class="section-title">등록된 동의어 그룹</div>
+  <div id="groups"><div class="empty">로드 중…</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function toast(msg,color){var el=document.getElementById('toast');el.textContent=msg;el.style.background=color||'#10b981';el.style.display='block';setTimeout(function(){el.style.display='none'},2200);}
+function load(){
+  fetch('/api/synonyms').then(function(r){return r.json()}).then(function(d){
+    var rows=d.synonyms||[];
+    // group_id별로 묶기
+    var groups={};
+    rows.forEach(function(r){(groups[r.group_id]=groups[r.group_id]||[]).push(r.term)});
+    var gids=Object.keys(groups);
+    if(!gids.length){document.getElementById('groups').innerHTML='<div class="empty">등록된 동의어가 없습니다</div>';return;}
+    document.getElementById('groups').innerHTML=gids.map(function(gid){
+      var chips=groups[gid].map(function(t){return '<span class="chip">'+esc(t)+'</span>'}).join('<span class="eq">=</span>');
+      return '<div class="group">'+chips+'<button class="del" onclick="del(\''+gid+'\')">삭제</button></div>';
+    }).join('');
+  });
+}
+function add(){
+  var raw=document.getElementById('terms').value;
+  var terms=raw.split(',').map(function(s){return s.trim()}).filter(Boolean);
+  if(terms.length<2){toast('2개 이상 입력하세요','#ef4444');return;}
+  fetch('/api/synonyms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({terms:terms})})
+    .then(function(r){return r.json()}).then(function(d){
+      if(d.ok){toast('그룹 추가됨');document.getElementById('terms').value='';load();}
+      else toast(d.error||'실패','#ef4444');
+    });
+}
+function del(gid){
+  if(!confirm('이 동의어 그룹을 삭제할까요?'))return;
+  fetch('/api/synonyms/'+gid+'/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(){toast('삭제됨');load()});
+}
+load();
+</script>
+</body>
+</html>
+"""))

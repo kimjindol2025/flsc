@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "time": "2026-06-03T00:35:35.732Z",
+  "time": "2026-06-03T00:55:34.828Z",
   "routes": [
     {
       "route": "/api/click",
@@ -38,6 +38,16 @@
       "fn": "page_api_stats"
     },
     {
+      "route": "/api/synonyms/:gid/delete",
+      "file": "pages/api/synonyms/[gid]/delete.flx",
+      "fn": "page_api_synonyms_gid_delete"
+    },
+    {
+      "route": "/api/synonyms",
+      "file": "pages/api/synonyms.flx",
+      "fn": "page_api_synonyms"
+    },
+    {
       "route": "/",
       "file": "pages/index.flx",
       "fn": "page_index"
@@ -61,6 +71,11 @@
       "route": "/stats",
       "file": "pages/stats.flx",
       "fn": "page_stats"
+    },
+    {
+      "route": "/synonyms",
+      "file": "pages/synonyms.flx",
+      "fn": "page_synonyms"
     }
   ],
   "helpers": [
@@ -71,18 +86,21 @@
     "_charts.flx"
   ],
   "sourceMap": {
-    "826-1102": "pages/api/click.flx",
-    "1105-1121": "pages/api/search.flx",
-    "1124-1167": "pages/api/sites/[id]/crawl.flx",
-    "1170-1188": "pages/api/sites/[id]/delete.flx",
-    "1191-1212": "pages/api/sites/[id].flx",
-    "1215-1239": "pages/api/sites.flx",
-    "1242-1254": "pages/api/stats.flx",
-    "1257-1411": "pages/index.flx",
-    "1414-1538": "pages/search.flx",
-    "1541-1737": "pages/sites/[id].flx",
-    "1740-1808": "pages/sites/add.flx",
-    "1811-1925": "pages/stats.flx"
+    "826-1167": "pages/api/click.flx",
+    "1170-1186": "pages/api/search.flx",
+    "1189-1232": "pages/api/sites/[id]/crawl.flx",
+    "1235-1253": "pages/api/sites/[id]/delete.flx",
+    "1256-1277": "pages/api/sites/[id].flx",
+    "1280-1304": "pages/api/sites.flx",
+    "1307-1319": "pages/api/stats.flx",
+    "1322-1340": "pages/api/synonyms/[gid]/delete.flx",
+    "1343-1366": "pages/api/synonyms.flx",
+    "1369-1524": "pages/index.flx",
+    "1527-1651": "pages/search.flx",
+    "1654-1850": "pages/sites/[id].flx",
+    "1853-1921": "pages/sites/add.flx",
+    "1924-2017": "pages/stats.flx",
+    "2020-2135": "pages/synonyms.flx"
   },
   "warnings": []
 }

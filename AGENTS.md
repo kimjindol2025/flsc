@@ -142,11 +142,14 @@ python3 /home/kimjin/freelang-v11/scripts/check-parens.py pages/mypage.flx
 | `/api/sites/:id` | pages/api/sites/[id].flx |
 | `/api/sites` | pages/api/sites.flx |
 | `/api/stats` | pages/api/stats.flx |
+| `/api/synonyms/:gid/delete` | pages/api/synonyms/[gid]/delete.flx |
+| `/api/synonyms` | pages/api/synonyms.flx |
 | `/` | pages/index.flx |
 | `/search` | pages/search.flx |
 | `/sites/:id` | pages/sites/[id].flx |
 | `/sites/add` | pages/sites/add.flx |
 | `/stats` | pages/stats.flx |
+| `/synonyms` | pages/synonyms.flx |
 
 ## 네이밍 규칙
 

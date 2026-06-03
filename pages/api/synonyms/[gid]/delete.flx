@@ -1,0 +1,13 @@
+; pages/api/synonyms/[gid]/delete.flx — POST /api/synonyms/:gid/delete
+
+(load "db.fl")
+
+(defn render [$req]
+  (server-json {"error" "POST only"} 405))
+
+(defn render_post [req]
+  (try
+    (let [$gid (get (get req "params") "gid")]
+      (syn-delete-group $gid)
+      (server-json {"ok" true} 200))
+    (catch $e (server-json {"error" (str $e)} 500))))

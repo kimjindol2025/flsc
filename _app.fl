@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-03T00:35:35.656Z
+; 생성: 2026-06-03T00:55:34.739Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -879,7 +879,26 @@ window.addEventListener('popstate',function(e){
     position INTEGER DEFAULT 0,
     ts       TEXT DEFAULT (datetime('now'))
   )" [])
+  ; v0.7.2 동의어 사전
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS synonyms (
+    id       TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    term     TEXT NOT NULL
+  )" [])
+  (db-exec FLSC_DB "CREATE INDEX IF NOT EXISTS idx_syn_term ON synonyms(term)" [])
+  (syn-seed)
   (println "[INFO] flsc FLSC_DB migrated"))
+
+; 시드 동의어 (비어있을 때만)
+(defn syn-seed []
+  (let [$cnt (db-query FLSC_DB "SELECT COUNT(*) c FROM synonyms" [])]
+    (if (= (get (first $cnt) "c") 0)
+      (do
+        (syn-add-group ["프리랭" "freelang" "프리랭귀지"])
+        (syn-add-group ["태스크" "tasks" "task" "할일"])
+        (syn-add-group ["블로그" "blog"])
+        (println "[INFO] 동의어 시드 3그룹"))
+      nil)))
 
 (defn db-add-column [$table $coldef]
   (try (db-exec FLSC_DB (str "ALTER TABLE " $table " ADD COLUMN " $coldef) [])
@@ -946,6 +965,38 @@ window.addEventListener('popstate',function(e){
   (db-exec FLSC_DB "UPDATE pages SET crawled_at=datetime('now') WHERE url=?" [$url])
   true)
 
+; ── 동의어 사전 ───────────────────────────────────────────
+
+(defn syn-add-group [$terms]
+  (let [$gid (flsc-id "syng")]
+    (loop [$rest $terms]
+      (if (> (length $rest) 0)
+        (do
+          (db-exec FLSC_DB "INSERT INTO synonyms (id, group_id, term) VALUES (?, ?, ?)"
+                   [(flsc-id "syn") $gid (str-trim (first $rest))])
+          (recur (rest $rest)))
+        nil))
+    $gid))
+
+(defn syn-list []
+  (let [$rows (db-query FLSC_DB "SELECT group_id, term FROM synonyms ORDER BY group_id, term" [])]
+    $rows))
+
+(defn syn-delete-group [$gid]
+  (db-exec FLSC_DB "DELETE FROM synonyms WHERE group_id=?" [$gid])
+  true)
+
+; 키워드 → 동의어 그룹 전체(자신 포함). 그룹 없으면 [kw]
+(defn expand-synonyms [$kw]
+  (let [$rows  (db-query FLSC_DB "SELECT term FROM synonyms WHERE group_id IN
+                  (SELECT group_id FROM synonyms WHERE LOWER(term)=LOWER(?))" [$kw])
+        $terms (map (fn [$r] (get $r "term")) $rows)]
+    (if (= (length $terms) 0)
+      [$kw]
+      (if (> (length (filter (fn [$t] (= (str-lower $t) (str-lower $kw))) $terms)) 0)
+        $terms
+        (conj $terms $kw)))))
+
 ; ── 한글 조사 제거 (검색어 stemming) ──────────────────────
 ; "수정을"→"수정", "블로그를"→"블로그". 어간 최소 2글자 보존(과매칭 방지).
 (define KO_JOSA_2 ["에서" "에게" "까지" "부터" "으로" "한테" "이나" "라고" "이라" "에는" "이며" "보다" "하는" "되는" "에서의"])
@@ -965,9 +1016,24 @@ window.addEventListener('popstate',function(e){
         (str-slice $w 0 (- $len 1))
       true $w)))
 
-; 다중 키워드 AND 검색 + 관련도 랭킹.
-; 키워드별: 제목 매칭 +5, 본문 매칭 +1. 모든 키워드가 (제목 OR 본문)에 있어야 매칭.
-; 동적 SQL: 키워드 수만큼 score/where 절과 ? 파라미터를 빌드.
+; 동의어 그룹($syns) → {where, score, params}. 그룹 내 OR(동의어 중 하나라도 매칭).
+; score는 동의어 매칭 합산 (프리랭+freelang 둘 다 있으면 더 관련).
+(defn build-kw-group [$syns]
+  (loop [$rest $syns $sp [] $wp [] $sparts [] $wparts []]
+    (if (= (length $rest) 0)
+      {"score"  (str "(" (str-join " + " $sparts) ")")
+       "where"  (str "(" (str-join " OR " $wparts) ")")
+       "sp"     $sp
+       "wp"     $wp}
+      (let [$like (str "%" (first $rest) "%")]
+        (recur (rest $rest)
+               (conj (conj $sp $like) $like)
+               (conj (conj $wp $like) $like)
+               (conj $sparts "(CASE WHEN p.title LIKE ? THEN 5 ELSE 0 END) + (CASE WHEN p.body_text LIKE ? THEN 1 ELSE 0 END)")
+               (conj $wparts "(p.title LIKE ? OR p.body_text LIKE ?)"))))))
+
+; 다중 키워드 AND + 동의어 OR 확장 + 관련도 랭킹.
+; 키워드 → 조사제거 → 동의어 그룹. 그룹 간 AND, 그룹 내 OR.
 (defn page-search [$query $site-id]
   (let [$kws (map ko-strip-josa
                (filter (fn [$w] (not (= $w ""))) (str-split (str-trim $query) " ")))]
@@ -983,18 +1049,17 @@ window.addEventListener('popstate',function(e){
                           "FROM pages p JOIN sites s ON p.site_id=s.id "
                           "WHERE " $where-sql $site-cl
                           " ORDER BY score DESC, p.crawled_at DESC LIMIT 20")
-                ; 파라미터 순서 = SQL의 ? 등장 순서: score절(sp) → where절(wp) → site
                 $params (if $has-site
                           (concat $sp (concat $wp [$site-id]))
                           (concat $sp $wp))]
             (db-query FLSC_DB $sql $params))
-          (let [$kw   (first $rest)
-                $like (str "%" $kw "%")]
+          (let [$syns (expand-synonyms (first $rest))
+                $grp  (build-kw-group $syns)]
             (recur (rest $rest)
-                   (conj $score-parts "(CASE WHEN p.title LIKE ? THEN 5 ELSE 0 END) + (CASE WHEN p.body_text LIKE ? THEN 1 ELSE 0 END)")
-                   (conj $where-parts "(p.title LIKE ? OR p.body_text LIKE ?)")
-                   (conj (conj $sp $like) $like)
-                   (conj (conj $wp $like) $like))))))))
+                   (conj $score-parts (get $grp "score"))
+                   (conj $where-parts (get $grp "where"))
+                   (concat $sp (get $grp "sp"))
+                   (concat $wp (get $grp "wp")))))))))
 
 (defn page-list-by-site [$site-id]
   (db-query FLSC_DB "SELECT id, url, title, status_code, crawled_at FROM pages WHERE site_id=? ORDER BY crawled_at DESC LIMIT 50"
@@ -1253,6 +1318,53 @@ window.addEventListener('popstate',function(e){
   (try (page_api_stats__inner req)
     (catch $err (dev-error-page "/api/stats" (str $err)))))
 
+; ── pages/api/synonyms/[gid]/delete.flx ──
+; pages/api/synonyms/[gid]/delete.flx — POST /api/synonyms/:gid/delete
+
+; (load already inlined)
+
+(defn page_api_synonyms_gid_delete__inner [req]
+  (server-json {"error" "POST only"} 405))
+
+(defn page_api_synonyms_gid_delete_post__inner [req]
+  (try
+    (let [$gid (get (get req "params") "gid")]
+      (syn-delete-group $gid)
+      (server-json {"ok" true} 200))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_synonyms_gid_delete [req]
+  (try (page_api_synonyms_gid_delete__inner req)
+    (catch $err (dev-error-page "/api/synonyms/:gid/delete" (str $err)))))
+(defn page_api_synonyms_gid_delete_post [req]
+  (try (page_api_synonyms_gid_delete_post__inner req)
+    (catch $err (dev-error-page "/api/synonyms/:gid/delete [POST]" (str $err)))))
+
+; ── pages/api/synonyms.flx ──
+; pages/api/synonyms.flx — GET/POST /api/synonyms
+
+; (load already inlined)
+
+(defn page_api_synonyms__inner [req]
+  (try
+    (server-json {"ok" true "synonyms" (syn-list)} 200)
+    (catch $e (server-json {"error" (str $e)} 500))))
+
+(defn page_api_synonyms_post__inner [req]
+  (try
+    (let [$body  (get req "body")
+          $terms (get $body "terms")]
+      (if (or (not $terms) (< (length $terms) 2))
+        (server-json {"error" "terms 2개 이상 필요"} 400)
+        (let [$gid (syn-add-group $terms)]
+          (server-json {"ok" true "group_id" $gid} 201))))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_synonyms [req]
+  (try (page_api_synonyms__inner req)
+    (catch $err (dev-error-page "/api/synonyms" (str $err)))))
+(defn page_api_synonyms_post [req]
+  (try (page_api_synonyms_post__inner req)
+    (catch $err (dev-error-page "/api/synonyms [POST]" (str $err)))))
+
 ; ── pages/index.flx ──
 ; pages/index.flx — flsc 대시보드
 
@@ -1314,6 +1426,7 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
     <div style="display:flex;gap:8px">
       <a href="/search" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">검색</a>
       <a href="/stats" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">통계</a>
+      <a href="/synonyms" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">동의어</a>
       <a href="/sites/add" class="btn btn-sm">+ 사이트 등록</a>
     </div>
   </div>
@@ -1903,6 +2016,98 @@ load();
   (try (page_stats__inner req)
     (catch $err (dev-error-page "/stats" (str $err)))))
 
+; ── pages/synonyms.flx ──
+; pages/synonyms.flx — 동의어 사전 관리
+
+(defn page_synonyms__inner [req]
+  (server-html """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>동의어 사전 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--err:#ef4444;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:760px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.logo{font-size:1.2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.intro{font-size:.82rem;color:var(--dim);margin-bottom:20px;line-height:1.6}
+.add-form{display:flex;gap:8px;margin-bottom:28px}
+.add-form input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:10px;padding:12px 16px;font-size:.9rem;font-family:inherit;outline:none;transition:border-color .2s}
+.add-form input:focus{border-color:var(--pop)}
+.btn{background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:10px;padding:12px 22px;font-size:.9rem;font-weight:700;cursor:pointer;transition:opacity .2s}
+.btn:hover{opacity:.9}
+.section-title{font-size:.75rem;font-weight:700;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
+.group{background:var(--surface);border:1px solid var(--rim);border-radius:12px;padding:16px;margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.chip{background:rgba(99,102,241,.12);border:1px solid rgba(99,102,241,.25);color:#c4b5fd;border-radius:99px;padding:4px 12px;font-size:.82rem;font-weight:600}
+.eq{color:var(--dim);font-size:.85rem}
+.del{margin-left:auto;background:none;border:1px solid var(--faint);color:var(--dim);border-radius:8px;padding:5px 12px;font-size:.75rem;cursor:pointer;transition:all .2s}
+.del:hover{border-color:var(--err);color:var(--err)}
+.empty{text-align:center;padding:50px 20px;color:var(--dim);line-height:1.6}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--go);color:#fff;padding:12px 18px;border-radius:10px;font-size:.85rem;font-weight:600;display:none;z-index:99}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span style="color:var(--faint)">/</span>
+    <span class="logo">동의어 사전</span>
+  </div>
+  <div class="intro">같은 그룹의 단어는 검색 시 서로 매칭됩니다. 예: <b style="color:var(--tx)">프리랭 = freelang</b> 그룹이 있으면 "프리랭" 검색에 "freelang" 색인도 잡힙니다. (한글↔영문 표기 차이 해결)</div>
+  <div class="add-form">
+    <input id="terms" placeholder="동의어들을 쉼표로 구분: 프리랭, freelang, 프리랭귀지" onkeydown="if(event.key==='Enter')add()">
+    <button class="btn" onclick="add()">그룹 추가</button>
+  </div>
+  <div class="section-title">등록된 동의어 그룹</div>
+  <div id="groups"><div class="empty">로드 중…</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function toast(msg,color){var el=document.getElementById('toast');el.textContent=msg;el.style.background=color||'#10b981';el.style.display='block';setTimeout(function(){el.style.display='none'},2200);}
+function load(){
+  fetch('/api/synonyms').then(function(r){return r.json()}).then(function(d){
+    var rows=d.synonyms||[];
+    // group_id별로 묶기
+    var groups={};
+    rows.forEach(function(r){(groups[r.group_id]=groups[r.group_id]||[]).push(r.term)});
+    var gids=Object.keys(groups);
+    if(!gids.length){document.getElementById('groups').innerHTML='<div class="empty">등록된 동의어가 없습니다</div>';return;}
+    document.getElementById('groups').innerHTML=gids.map(function(gid){
+      var chips=groups[gid].map(function(t){return '<span class="chip">'+esc(t)+'</span>'}).join('<span class="eq">=</span>');
+      return '<div class="group">'+chips+'<button class="del" onclick="del(\''+gid+'\')">삭제</button></div>';
+    }).join('');
+  });
+}
+function add(){
+  var raw=document.getElementById('terms').value;
+  var terms=raw.split(',').map(function(s){return s.trim()}).filter(Boolean);
+  if(terms.length<2){toast('2개 이상 입력하세요','#ef4444');return;}
+  fetch('/api/synonyms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({terms:terms})})
+    .then(function(r){return r.json()}).then(function(d){
+      if(d.ok){toast('그룹 추가됨');document.getElementById('terms').value='';load();}
+      else toast(d.error||'실패','#ef4444');
+    });
+}
+function del(gid){
+  if(!confirm('이 동의어 그룹을 삭제할까요?'))return;
+  fetch('/api/synonyms/'+gid+'/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(){toast('삭제됨');load()});
+}
+load();
+</script>
+</body>
+</html>
+"""))
+(defn page_synonyms [req]
+  (try (page_synonyms__inner req)
+    (catch $err (dev-error-page "/synonyms" (str $err)))))
+
 (server-get "/api/click" "page_api_click")
 (server-post "/api/click" "page_api_click_post")
 (server-get "/api/search" "page_api_search")
@@ -1914,11 +2119,16 @@ load();
 (server-get "/api/sites" "page_api_sites")
 (server-post "/api/sites" "page_api_sites_post")
 (server-get "/api/stats" "page_api_stats")
+(server-get "/api/synonyms/:gid/delete" "page_api_synonyms_gid_delete")
+(server-post "/api/synonyms/:gid/delete" "page_api_synonyms_gid_delete_post")
+(server-get "/api/synonyms" "page_api_synonyms")
+(server-post "/api/synonyms" "page_api_synonyms_post")
 (server-get "/" "page_index")
 (server-get "/search" "page_search")
 (server-get "/sites/:id" "page_sites_id")
 (server-get "/sites/add" "page_sites_add")
 (server-get "/stats" "page_stats")
+(server-get "/synonyms" "page_synonyms")
 (server-get "/*" "not_found_handler")
 
 (println "FL-Front v0.1 — http://localhost:40910")

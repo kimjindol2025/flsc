@@ -1,0 +1,18 @@
+; pages/api/synonyms.flx — GET/POST /api/synonyms
+
+(load "db.fl")
+
+(defn render [$req]
+  (try
+    (server-json {"ok" true "synonyms" (syn-list)} 200)
+    (catch $e (server-json {"error" (str $e)} 500))))
+
+(defn render_post [req]
+  (try
+    (let [$body  (get req "body")
+          $terms (get $body "terms")]
+      (if (or (not $terms) (< (length $terms) 2))
+        (server-json {"error" "terms 2개 이상 필요"} 400)
+        (let [$gid (syn-add-group $terms)]
+          (server-json {"ok" true "group_id" $gid} 201))))
+    (catch $e (server-json {"error" (str $e)} 500))))
