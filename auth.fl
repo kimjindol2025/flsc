@@ -1,0 +1,63 @@
+; auth.fl — v1.0 안전한 운영 코어 (API Key 인증 + SSRF 가드 + Rate Limit)
+
+(define FLSC_KEY (fl-env-get "FLSC_API_KEY"))
+(define ALLOW_PRIVATE (fl-env-get "FLSC_ALLOW_PRIVATE"))
+
+(defn auth-enabled? []
+  (and FLSC_KEY (not (= FLSC_KEY ""))))
+
+; 키 검증 (bool). 핸들러가 직접 server-json 401을 호출해야 status가 보존됨
+; (require-key가 응답객체를 반환하고 핸들러가 재반환하면 status 손실됨).
+(defn key-ok? [$req]
+  (if (not (auth-enabled?))
+    true
+    (= (get (get $req "headers") "x-api-key") FLSC_KEY)))
+
+; ── SSRF 가드 ──────────────────────────────────────────────
+
+; url에서 호스트(포트 제외) 추출
+(defn url-host [$url]
+  (let [$np (if (str-starts-with $url "https://")
+              (str-slice $url 8 (length $url))
+              (if (str-starts-with $url "http://")
+                (str-slice $url 7 (length $url))
+                $url))
+        $slash (str-index-of $np "/")
+        $hostport (if (< $slash 0) $np (str-slice $np 0 $slash))
+        $colon (str-index-of $hostport ":")]
+    (if (< $colon 0) $hostport (str-slice $hostport 0 $colon))))
+
+; 172.16.x ~ 172.31.x 사설 대역 검사
+(defn private-172? [$host]
+  (if (not (str-starts-with $host "172.")) false
+    (let [$rest (str-slice $host 4 (length $host))
+          $dot  (str-index-of $rest ".")
+          $oct  (if (< $dot 0) $rest (str-slice $rest 0 $dot))
+          $n    (str-to-num $oct)]
+      (and (>= $n 16) (<= $n 31)))))
+
+; 크롤 허용 URL? 사설/예약 IP·메타데이터 차단 (ALLOW_PRIVATE면 통과)
+(defn crawl-url-safe? [$url]
+  (if (and ALLOW_PRIVATE (not (= ALLOW_PRIVATE "")))
+    true
+    (let [$host (str-lower (url-host $url))]
+      (not (or (= $host "localhost")
+               (= $host "0.0.0.0")
+               (str-starts-with $host "127.")
+               (str-starts-with $host "10.")
+               (str-starts-with $host "192.168.")
+               (str-starts-with $host "169.254.")
+               (private-172? $host))))))
+
+; ── Rate Limit (crawl 전역, 분당 N회) ────────────────────
+
+(define crawl-times (atom []))
+
+(defn rate-ok? [$max-per-min]
+  (let [$now (now-ms)
+        $cut (- $now 60000)
+        $recent (filter (fn [$t] (> $t $cut)) @crawl-times)]
+    (reset! crawl-times $recent)
+    (if (< (length $recent) $max-per-min)
+      (do (swap! crawl-times (fn [$l] (conj $l $now))) true)
+      false)))

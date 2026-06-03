@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-03T03:21:24.476Z
+; 생성: 2026-06-03T04:04:46.441Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -1305,16 +1305,83 @@ load();
 ; 초기화
 (db-migrate)
 ; ── end: db.fl ──
+; ── inlined: auth.fl ──
+; auth.fl — v1.0 안전한 운영 코어 (API Key 인증 + SSRF 가드 + Rate Limit)
+
+(define FLSC_KEY (fl-env-get "FLSC_API_KEY"))
+(define ALLOW_PRIVATE (fl-env-get "FLSC_ALLOW_PRIVATE"))
+
+(defn auth-enabled? []
+  (and FLSC_KEY (not (= FLSC_KEY ""))))
+
+; 키 검증 (bool). 핸들러가 직접 server-json 401을 호출해야 status가 보존됨
+; (require-key가 응답객체를 반환하고 핸들러가 재반환하면 status 손실됨).
+(defn key-ok? [$req]
+  (if (not (auth-enabled?))
+    true
+    (= (get (get $req "headers") "x-api-key") FLSC_KEY)))
+
+; ── SSRF 가드 ──────────────────────────────────────────────
+
+; url에서 호스트(포트 제외) 추출
+(defn url-host [$url]
+  (let [$np (if (str-starts-with $url "https://")
+              (str-slice $url 8 (length $url))
+              (if (str-starts-with $url "http://")
+                (str-slice $url 7 (length $url))
+                $url))
+        $slash (str-index-of $np "/")
+        $hostport (if (< $slash 0) $np (str-slice $np 0 $slash))
+        $colon (str-index-of $hostport ":")]
+    (if (< $colon 0) $hostport (str-slice $hostport 0 $colon))))
+
+; 172.16.x ~ 172.31.x 사설 대역 검사
+(defn private-172? [$host]
+  (if (not (str-starts-with $host "172.")) false
+    (let [$rest (str-slice $host 4 (length $host))
+          $dot  (str-index-of $rest ".")
+          $oct  (if (< $dot 0) $rest (str-slice $rest 0 $dot))
+          $n    (str-to-num $oct)]
+      (and (>= $n 16) (<= $n 31)))))
+
+; 크롤 허용 URL? 사설/예약 IP·메타데이터 차단 (ALLOW_PRIVATE면 통과)
+(defn crawl-url-safe? [$url]
+  (if (and ALLOW_PRIVATE (not (= ALLOW_PRIVATE "")))
+    true
+    (let [$host (str-lower (url-host $url))]
+      (not (or (= $host "localhost")
+               (= $host "0.0.0.0")
+               (str-starts-with $host "127.")
+               (str-starts-with $host "10.")
+               (str-starts-with $host "192.168.")
+               (str-starts-with $host "169.254.")
+               (private-172? $host))))))
+
+; ── Rate Limit (crawl 전역, 분당 N회) ────────────────────
+
+(define crawl-times (atom []))
+
+(defn rate-ok? [$max-per-min]
+  (let [$now (now-ms)
+        $cut (- $now 60000)
+        $recent (filter (fn [$t] (> $t $cut)) @crawl-times)]
+    (reset! crawl-times $recent)
+    (if (< (length $recent) $max-per-min)
+      (do (swap! crawl-times (fn [$l] (conj $l $now))) true)
+      false)))
+; ── end: auth.fl ──
 
 (defn page_api_alerts_id_resolve__inner [req]
   (server-json {"error" "POST only"} 405))
 
 (defn page_api_alerts_id_resolve_post__inner [req]
-  (try
-    (let [$id (get (get req "params") "id")]
-      (alert-resolve $id)
-      (server-json {"ok" true} 200))
-    (catch $e (server-json {"error" (str $e)} 500))))
+  (if (not (key-ok? req))
+    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+      (try
+        (let [$id (get (get req "params") "id")]
+          (alert-resolve $id)
+          (server-json {"ok" true} 200))
+        (catch $e (server-json {"error" (str $e)} 500)))))
 (defn page_api_alerts_id_resolve [req]
   (try (page_api_alerts_id_resolve__inner req)
     (catch $err (dev-error-page "/api/alerts/:id/resolve" (str $err)))))
@@ -1388,6 +1455,7 @@ load();
 ; 직접 크롤하면 GC 폭발로 22배 느림(44초 vs 2초). 작은 힙 프로세스로 격리.
 
 ; (load already inlined)
+; (load already inlined)
 
 (define FLSC_BOOTSTRAP "/root/freelang-v11/bootstrap.js")
 (define FLSC_DIR "/root/kim/flsc")
@@ -1407,20 +1475,28 @@ load();
   (server-json {"error" "POST only"} 405))
 
 (defn page_api_sites_id_crawl_post__inner [req]
-  (try
-    (let [$id   (get (get req "params") "id")
-          $site (site-get $id)]
-      (if (not $site)
-        (server-json {"error" "Not found"} 404)
-        (let [$body (get req "body")
-              $url  (str-trim (or (get $body "url") (str "http://" (get $site "domain"))))]
-          (if (not (safe-url? $url))
-            (server-json {"error" "유효하지 않은 URL (http/https + 셸 메타문자 불가)"} 400)
-            (let [$cmd (str "cd " FLSC_DIR " && FLSC_SITE=" $id " FLSC_URL='" $url
-                            "' node " FLSC_BOOTSTRAP " run crawl-runner.fl")]
-              (shell-exec $cmd)
-              (server-json {"ok" true "stats" (site-stats $id) "start_url" $url} 200))))))
-    (catch $e (server-json {"error" (str $e)} 500))))
+  (if (not (key-ok? req))
+    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+      (if (not (rate-ok? 10))
+        (server-json {"error" "Rate limit: 크롤은 분당 10회"} 429)
+        (try
+          (let [$id   (get (get req "params") "id")
+                $site (site-get $id)]
+            (if (not $site)
+              (server-json {"error" "Not found"} 404)
+              (let [$body (get req "body")
+                    $url  (str-trim (or (get $body "url") (str "http://" (get $site "domain"))))]
+                (cond
+                  (not (safe-url? $url))
+                    (server-json {"error" "유효하지 않은 URL (http/https + 셸 메타문자 불가)"} 400)
+                  (not (crawl-url-safe? $url))
+                    (server-json {"error" "차단된 URL: 사설/예약 IP (FLSC_ALLOW_PRIVATE로 허용)"} 400)
+                  true
+                    (let [$cmd (str "cd " FLSC_DIR " && FLSC_SITE=" $id " FLSC_URL='" $url
+                                    "' node " FLSC_BOOTSTRAP " run crawl-runner.fl")]
+                      (shell-exec $cmd)
+                      (server-json {"ok" true "stats" (site-stats $id) "start_url" $url} 200))))))
+          (catch $e (server-json {"error" (str $e)} 500))))))
 (defn page_api_sites_id_crawl [req]
   (try (page_api_sites_id_crawl__inner req)
     (catch $err (dev-error-page "/api/sites/:id/crawl" (str $err)))))
@@ -1432,16 +1508,19 @@ load();
 ; pages/api/sites/[id]/delete.flx — POST /api/sites/:id/delete
 
 ; (load already inlined)
+; (load already inlined)
 
 (defn page_api_sites_id_delete__inner [req]
   (server-json {"error" "POST only"} 405))
 
 (defn page_api_sites_id_delete_post__inner [req]
-  (try
-    (let [$id (get (get req "params") "id")]
-      (site-delete $id)
-      (server-json {"ok" true} 200))
-    (catch $e (server-json {"error" (str $e)} 500))))
+  (if (not (key-ok? req))
+    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+      (try
+        (let [$id (get (get req "params") "id")]
+          (site-delete $id)
+          (server-json {"ok" true} 200))
+        (catch $e (server-json {"error" (str $e)} 500)))))
 (defn page_api_sites_id_delete [req]
   (try (page_api_sites_id_delete__inner req)
     (catch $err (dev-error-page "/api/sites/:id/delete" (str $err)))))
@@ -1479,6 +1558,7 @@ load();
 ; pages/api/sites.flx — GET /api/sites, POST /api/sites
 
 ; (load already inlined)
+; (load already inlined)
 
 (defn page_api_sites__inner [req]
   (try
@@ -1486,15 +1566,17 @@ load();
     (catch $e (server-json {"error" (str $e)} 500))))
 
 (defn page_api_sites_post__inner [req]
-  (try
-    (let [$body   (get req "body")
-          $domain (str-trim (or (get $body "domain") ""))
-          $name   (str-trim (or (get $body "name") ""))]
-      (if (= $domain "")
-        (server-json {"error" "domain 필수"} 400)
-        (let [$site (site-add $domain $name)]
-          (server-json $site 201))))
-    (catch $e (server-json {"error" (str $e)} 500))))
+  (if (not (key-ok? req))
+    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+      (try
+        (let [$body   (get req "body")
+              $domain (str-trim (or (get $body "domain") ""))
+              $name   (str-trim (or (get $body "name") ""))]
+          (if (= $domain "")
+            (server-json {"error" "domain 필수"} 400)
+            (let [$site (site-add $domain $name)]
+              (server-json $site 201))))
+        (catch $e (server-json {"error" (str $e)} 500)))))
 (defn page_api_sites [req]
   (try (page_api_sites__inner req)
     (catch $err (dev-error-page "/api/sites" (str $err)))))
@@ -1521,16 +1603,19 @@ load();
 ; pages/api/synonyms/[gid]/delete.flx — POST /api/synonyms/:gid/delete
 
 ; (load already inlined)
+; (load already inlined)
 
 (defn page_api_synonyms_gid_delete__inner [req]
   (server-json {"error" "POST only"} 405))
 
 (defn page_api_synonyms_gid_delete_post__inner [req]
-  (try
-    (let [$gid (get (get req "params") "gid")]
-      (syn-delete-group $gid)
-      (server-json {"ok" true} 200))
-    (catch $e (server-json {"error" (str $e)} 500))))
+  (if (not (key-ok? req))
+    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+      (try
+        (let [$gid (get (get req "params") "gid")]
+          (syn-delete-group $gid)
+          (server-json {"ok" true} 200))
+        (catch $e (server-json {"error" (str $e)} 500)))))
 (defn page_api_synonyms_gid_delete [req]
   (try (page_api_synonyms_gid_delete__inner req)
     (catch $err (dev-error-page "/api/synonyms/:gid/delete" (str $err)))))
@@ -1542,6 +1627,7 @@ load();
 ; pages/api/synonyms.flx — GET/POST /api/synonyms
 
 ; (load already inlined)
+; (load already inlined)
 
 (defn page_api_synonyms__inner [req]
   (try
@@ -1549,14 +1635,16 @@ load();
     (catch $e (server-json {"error" (str $e)} 500))))
 
 (defn page_api_synonyms_post__inner [req]
-  (try
-    (let [$body  (get req "body")
-          $terms (get $body "terms")]
-      (if (or (not $terms) (< (length $terms) 2))
-        (server-json {"error" "terms 2개 이상 필요"} 400)
-        (let [$gid (syn-add-group $terms)]
-          (server-json {"ok" true "group_id" $gid} 201))))
-    (catch $e (server-json {"error" (str $e)} 500))))
+  (if (not (key-ok? req))
+    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+      (try
+        (let [$body  (get req "body")
+              $terms (get $body "terms")]
+          (if (or (not $terms) (< (length $terms) 2))
+            (server-json {"error" "terms 2개 이상 필요"} 400)
+            (let [$gid (syn-add-group $terms)]
+              (server-json {"ok" true "group_id" $gid} 201))))
+        (catch $e (server-json {"error" (str $e)} 500)))))
 (defn page_api_synonyms [req]
   (try (page_api_synonyms__inner req)
     (catch $err (dev-error-page "/api/synonyms" (str $err)))))
@@ -1572,14 +1660,17 @@ load();
   (server-json {
     "service" "flsc"
     "title"   "FreeLang Search Console"
-    "version" "0.8"
+    "version" "1.0"
     "description" "사이트 등록 → 크롤 → 색인 → 검색. 한글 조사 제거·동의어·SEO 진단·검색 통계·알림 지원."
     "base_url" "http://localhost:40910"
     "conventions" {
-      "success" "성공 응답은 {\"ok\": true, ...}"
-      "error"   "실패는 {\"error\": \"메시지\"} + HTTP 4xx/5xx"
+      "result_judgement" "⚠ 중요: HTTP status는 항상 200 (FL fl-front 제약). 성공/실패는 HTTP 코드가 아니라 반드시 응답 body의 ok 또는 error 필드로 판별할 것"
+      "success" "성공: body에 {\"ok\": true, ...} 또는 데이터 객체(예: 등록 시 {id,domain,...})"
+      "error"   "실패: body에 {\"error\": \"메시지\"}. error 필드가 있으면 실패로 처리"
       "content_type" "요청·응답 모두 application/json (POST는 body에 JSON)"
       "id_format" "사이트 id는 site_xxxxxx 형식 (등록 응답의 id 사용)"
+      "auth" "쓰기 작업(auth:required)은 X-API-Key 헤더 필요. 키는 운영자가 FLSC_API_KEY 환경변수로 설정. 인증 실패 시 body {\"error\":\"인증 필요: X-API-Key 헤더\"} (작업은 실제 차단됨). 검색·통계 등 읽기는 공개"
+      "limits" "crawl은 분당 10회 초과 시 {\"error\":\"Rate limit...\"}. 사설/예약 IP 크롤 차단(SSRF 방지, body error로 거부, FLSC_ALLOW_PRIVATE로 토글)"
     }
     "tools" [
       {"name" "list-sites" "method" "GET" "path" "/api/sites"
@@ -1588,7 +1679,7 @@ load();
        "returns" "{ok, sites:[{id, domain, name, created_at}]}"
        "example" "GET /api/sites"}
 
-      {"name" "add-site" "method" "POST" "path" "/api/sites"
+      {"name" "add-site" "method" "POST" "path" "/api/sites" "auth" "required"
        "description" "새 사이트 등록"
        "params" {"domain" "도메인 (필수, 예: example.com)" "name" "표시 이름 (선택)"}
        "returns" "{id, domain, name, created_at}"
@@ -1600,13 +1691,13 @@ load();
        "returns" "{site, stats:{indexed,crawled,pending,errors}, pages, breakdown, errors, seo_pages, dup_titles}"
        "example" "GET /api/sites/site_123456"}
 
-      {"name" "crawl-site" "method" "POST" "path" "/api/sites/:id/crawl"
+      {"name" "crawl-site" "method" "POST" "path" "/api/sites/:id/crawl" "auth" "required" "limits" "분당 10회, 사설IP 차단"
        "description" "크롤 실행 (별도 프로세스, robots.txt 준수, sitemap 발견, 증분 재크롤). 동기 — 완료까지 응답 대기"
        "params" {":id" "사이트 id (경로)" "url" "시작 URL (선택, 기본 http://<domain>)"}
        "returns" "{ok, stats, start_url}"
        "example" "POST /api/sites/site_123456/crawl {\"url\":\"https://example.com\"}"}
 
-      {"name" "delete-site" "method" "POST" "path" "/api/sites/:id/delete"
+      {"name" "delete-site" "method" "POST" "path" "/api/sites/:id/delete" "auth" "required"
        "description" "사이트 + 색인 + 큐 삭제"
        "params" {":id" "사이트 id (경로)"}
        "returns" "{ok}"
@@ -1636,13 +1727,13 @@ load();
        "returns" "{ok, synonyms:[{group_id, term}]}"
        "example" "GET /api/synonyms"}
 
-      {"name" "add-synonym" "method" "POST" "path" "/api/synonyms"
+      {"name" "add-synonym" "method" "POST" "path" "/api/synonyms" "auth" "required"
        "description" "동의어 그룹 추가. 같은 그룹 단어는 검색 시 서로 매칭 (예: 프리랭=freelang)"
        "params" {"terms" "동의어 배열 (2개 이상, 예: [\"프리랭\",\"freelang\"])"}
        "returns" "{ok, group_id}"
        "example" "POST /api/synonyms {\"terms\":[\"태스크\",\"tasks\"]}"}
 
-      {"name" "delete-synonym" "method" "POST" "path" "/api/synonyms/:gid/delete"
+      {"name" "delete-synonym" "method" "POST" "path" "/api/synonyms/:gid/delete" "auth" "required"
        "description" "동의어 그룹 삭제"
        "params" {":gid" "group_id (경로)"}
        "returns" "{ok}"
@@ -1654,7 +1745,7 @@ load();
        "returns" "{ok, total, alerts:[{id, site_id, domain, type, severity, message, ts}]}"
        "example" "GET /api/alerts"}
 
-      {"name" "resolve-alert" "method" "POST" "path" "/api/alerts/:id/resolve"
+      {"name" "resolve-alert" "method" "POST" "path" "/api/alerts/:id/resolve" "auth" "required"
        "description" "알림 해제"
        "params" {":id" "알림 id (경로)"}
        "returns" "{ok}"

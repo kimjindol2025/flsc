@@ -1,6 +1,7 @@
 ; pages/api/synonyms.flx — GET/POST /api/synonyms
 
 (load "db.fl")
+(load "auth.fl")
 
 (defn render [$req]
   (try
@@ -8,11 +9,13 @@
     (catch $e (server-json {"error" (str $e)} 500))))
 
 (defn render_post [req]
-  (try
-    (let [$body  (get req "body")
-          $terms (get $body "terms")]
-      (if (or (not $terms) (< (length $terms) 2))
-        (server-json {"error" "terms 2개 이상 필요"} 400)
-        (let [$gid (syn-add-group $terms)]
-          (server-json {"ok" true "group_id" $gid} 201))))
-    (catch $e (server-json {"error" (str $e)} 500))))
+  (if (not (key-ok? req))
+    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+      (try
+        (let [$body  (get req "body")
+              $terms (get $body "terms")]
+          (if (or (not $terms) (< (length $terms) 2))
+            (server-json {"error" "terms 2개 이상 필요"} 400)
+            (let [$gid (syn-add-group $terms)]
+              (server-json {"ok" true "group_id" $gid} 201))))
+        (catch $e (server-json {"error" (str $e)} 500)))))

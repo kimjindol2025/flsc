@@ -5,14 +5,17 @@
   (server-json {
     "service" "flsc"
     "title"   "FreeLang Search Console"
-    "version" "0.8"
+    "version" "1.0"
     "description" "사이트 등록 → 크롤 → 색인 → 검색. 한글 조사 제거·동의어·SEO 진단·검색 통계·알림 지원."
     "base_url" "http://localhost:40910"
     "conventions" {
-      "success" "성공 응답은 {\"ok\": true, ...}"
-      "error"   "실패는 {\"error\": \"메시지\"} + HTTP 4xx/5xx"
+      "result_judgement" "⚠ 중요: HTTP status는 항상 200 (FL fl-front 제약). 성공/실패는 HTTP 코드가 아니라 반드시 응답 body의 ok 또는 error 필드로 판별할 것"
+      "success" "성공: body에 {\"ok\": true, ...} 또는 데이터 객체(예: 등록 시 {id,domain,...})"
+      "error"   "실패: body에 {\"error\": \"메시지\"}. error 필드가 있으면 실패로 처리"
       "content_type" "요청·응답 모두 application/json (POST는 body에 JSON)"
       "id_format" "사이트 id는 site_xxxxxx 형식 (등록 응답의 id 사용)"
+      "auth" "쓰기 작업(auth:required)은 X-API-Key 헤더 필요. 키는 운영자가 FLSC_API_KEY 환경변수로 설정. 인증 실패 시 body {\"error\":\"인증 필요: X-API-Key 헤더\"} (작업은 실제 차단됨). 검색·통계 등 읽기는 공개"
+      "limits" "crawl은 분당 10회 초과 시 {\"error\":\"Rate limit...\"}. 사설/예약 IP 크롤 차단(SSRF 방지, body error로 거부, FLSC_ALLOW_PRIVATE로 토글)"
     }
     "tools" [
       {"name" "list-sites" "method" "GET" "path" "/api/sites"
@@ -21,7 +24,7 @@
        "returns" "{ok, sites:[{id, domain, name, created_at}]}"
        "example" "GET /api/sites"}
 
-      {"name" "add-site" "method" "POST" "path" "/api/sites"
+      {"name" "add-site" "method" "POST" "path" "/api/sites" "auth" "required"
        "description" "새 사이트 등록"
        "params" {"domain" "도메인 (필수, 예: example.com)" "name" "표시 이름 (선택)"}
        "returns" "{id, domain, name, created_at}"
@@ -33,13 +36,13 @@
        "returns" "{site, stats:{indexed,crawled,pending,errors}, pages, breakdown, errors, seo_pages, dup_titles}"
        "example" "GET /api/sites/site_123456"}
 
-      {"name" "crawl-site" "method" "POST" "path" "/api/sites/:id/crawl"
+      {"name" "crawl-site" "method" "POST" "path" "/api/sites/:id/crawl" "auth" "required" "limits" "분당 10회, 사설IP 차단"
        "description" "크롤 실행 (별도 프로세스, robots.txt 준수, sitemap 발견, 증분 재크롤). 동기 — 완료까지 응답 대기"
        "params" {":id" "사이트 id (경로)" "url" "시작 URL (선택, 기본 http://<domain>)"}
        "returns" "{ok, stats, start_url}"
        "example" "POST /api/sites/site_123456/crawl {\"url\":\"https://example.com\"}"}
 
-      {"name" "delete-site" "method" "POST" "path" "/api/sites/:id/delete"
+      {"name" "delete-site" "method" "POST" "path" "/api/sites/:id/delete" "auth" "required"
        "description" "사이트 + 색인 + 큐 삭제"
        "params" {":id" "사이트 id (경로)"}
        "returns" "{ok}"
@@ -69,13 +72,13 @@
        "returns" "{ok, synonyms:[{group_id, term}]}"
        "example" "GET /api/synonyms"}
 
-      {"name" "add-synonym" "method" "POST" "path" "/api/synonyms"
+      {"name" "add-synonym" "method" "POST" "path" "/api/synonyms" "auth" "required"
        "description" "동의어 그룹 추가. 같은 그룹 단어는 검색 시 서로 매칭 (예: 프리랭=freelang)"
        "params" {"terms" "동의어 배열 (2개 이상, 예: [\"프리랭\",\"freelang\"])"}
        "returns" "{ok, group_id}"
        "example" "POST /api/synonyms {\"terms\":[\"태스크\",\"tasks\"]}"}
 
-      {"name" "delete-synonym" "method" "POST" "path" "/api/synonyms/:gid/delete"
+      {"name" "delete-synonym" "method" "POST" "path" "/api/synonyms/:gid/delete" "auth" "required"
        "description" "동의어 그룹 삭제"
        "params" {":gid" "group_id (경로)"}
        "returns" "{ok}"
@@ -87,7 +90,7 @@
        "returns" "{ok, total, alerts:[{id, site_id, domain, type, severity, message, ts}]}"
        "example" "GET /api/alerts"}
 
-      {"name" "resolve-alert" "method" "POST" "path" "/api/alerts/:id/resolve"
+      {"name" "resolve-alert" "method" "POST" "path" "/api/alerts/:id/resolve" "auth" "required"
        "description" "알림 해제"
        "params" {":id" "알림 id (경로)"}
        "returns" "{ok}"

@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "time": "2026-06-03T03:21:24.900Z",
+  "time": "2026-06-03T04:04:46.571Z",
   "routes": [
     {
       "route": "/alerts",
@@ -107,24 +107,24 @@
   ],
   "sourceMap": {
     "826-897": "pages/alerts.flx",
-    "900-1323": "pages/api/alerts/[id]/resolve.flx",
-    "1326-1337": "pages/api/alerts.flx",
-    "1340-1364": "pages/api/click.flx",
-    "1367-1383": "pages/api/search.flx",
-    "1386-1429": "pages/api/sites/[id]/crawl.flx",
-    "1432-1450": "pages/api/sites/[id]/delete.flx",
-    "1453-1476": "pages/api/sites/[id].flx",
-    "1479-1503": "pages/api/sites.flx",
-    "1506-1518": "pages/api/stats.flx",
-    "1521-1539": "pages/api/synonyms/[gid]/delete.flx",
-    "1542-1565": "pages/api/synonyms.flx",
-    "1568-1667": "pages/api.flx",
-    "1670-1840": "pages/index.flx",
-    "1843-1967": "pages/search.flx",
-    "1970-2213": "pages/sites/[id].flx",
-    "2216-2284": "pages/sites/add.flx",
-    "2287-2380": "pages/stats.flx",
-    "2383-2503": "pages/synonyms.flx"
+    "900-1390": "pages/api/alerts/[id]/resolve.flx",
+    "1393-1404": "pages/api/alerts.flx",
+    "1407-1431": "pages/api/click.flx",
+    "1434-1450": "pages/api/search.flx",
+    "1453-1505": "pages/api/sites/[id]/crawl.flx",
+    "1508-1529": "pages/api/sites/[id]/delete.flx",
+    "1532-1555": "pages/api/sites/[id].flx",
+    "1558-1585": "pages/api/sites.flx",
+    "1588-1600": "pages/api/stats.flx",
+    "1603-1624": "pages/api/synonyms/[gid]/delete.flx",
+    "1627-1653": "pages/api/synonyms.flx",
+    "1656-1758": "pages/api.flx",
+    "1761-1931": "pages/index.flx",
+    "1934-2058": "pages/search.flx",
+    "2061-2304": "pages/sites/[id].flx",
+    "2307-2375": "pages/sites/add.flx",
+    "2378-2471": "pages/stats.flx",
+    "2474-2594": "pages/synonyms.flx"
   },
   "warnings": []
 }
