@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "time": "2026-06-03T01:27:57.989Z",
+  "time": "2026-06-03T03:21:24.900Z",
   "routes": [
     {
       "route": "/alerts",
@@ -63,6 +63,11 @@
       "fn": "page_api_synonyms"
     },
     {
+      "route": "/api",
+      "file": "pages/api.flx",
+      "fn": "page_api"
+    },
+    {
       "route": "/",
       "file": "pages/index.flx",
       "fn": "page_index"
@@ -113,12 +118,13 @@
     "1506-1518": "pages/api/stats.flx",
     "1521-1539": "pages/api/synonyms/[gid]/delete.flx",
     "1542-1565": "pages/api/synonyms.flx",
-    "1568-1738": "pages/index.flx",
-    "1741-1865": "pages/search.flx",
-    "1868-2111": "pages/sites/[id].flx",
-    "2114-2182": "pages/sites/add.flx",
-    "2185-2278": "pages/stats.flx",
-    "2281-2400": "pages/synonyms.flx"
+    "1568-1667": "pages/api.flx",
+    "1670-1840": "pages/index.flx",
+    "1843-1967": "pages/search.flx",
+    "1970-2213": "pages/sites/[id].flx",
+    "2216-2284": "pages/sites/add.flx",
+    "2287-2380": "pages/stats.flx",
+    "2383-2503": "pages/synonyms.flx"
   },
   "warnings": []
 }

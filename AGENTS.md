@@ -147,6 +147,7 @@ python3 /home/kimjin/freelang-v11/scripts/check-parens.py pages/mypage.flx
 | `/api/stats` | pages/api/stats.flx |
 | `/api/synonyms/:gid/delete` | pages/api/synonyms/[gid]/delete.flx |
 | `/api/synonyms` | pages/api/synonyms.flx |
+| `/api` | pages/api.flx |
 | `/` | pages/index.flx |
 | `/search` | pages/search.flx |
 | `/sites/:id` | pages/sites/[id].flx |

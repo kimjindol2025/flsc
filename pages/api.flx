@@ -1,0 +1,97 @@
+; pages/api.flx — GET /api — AI 자기설명 매니페스트
+; AI 에이전트가 이 엔드포인트 하나로 flsc 전체 도구를 발견·호출할 수 있다.
+
+(defn render [$req]
+  (server-json {
+    "service" "flsc"
+    "title"   "FreeLang Search Console"
+    "version" "0.8"
+    "description" "사이트 등록 → 크롤 → 색인 → 검색. 한글 조사 제거·동의어·SEO 진단·검색 통계·알림 지원."
+    "base_url" "http://localhost:40910"
+    "conventions" {
+      "success" "성공 응답은 {\"ok\": true, ...}"
+      "error"   "실패는 {\"error\": \"메시지\"} + HTTP 4xx/5xx"
+      "content_type" "요청·응답 모두 application/json (POST는 body에 JSON)"
+      "id_format" "사이트 id는 site_xxxxxx 형식 (등록 응답의 id 사용)"
+    }
+    "tools" [
+      {"name" "list-sites" "method" "GET" "path" "/api/sites"
+       "description" "등록된 모든 사이트 목록"
+       "params" {}
+       "returns" "{ok, sites:[{id, domain, name, created_at}]}"
+       "example" "GET /api/sites"}
+
+      {"name" "add-site" "method" "POST" "path" "/api/sites"
+       "description" "새 사이트 등록"
+       "params" {"domain" "도메인 (필수, 예: example.com)" "name" "표시 이름 (선택)"}
+       "returns" "{id, domain, name, created_at}"
+       "example" "POST /api/sites {\"domain\":\"example.com\",\"name\":\"내 사이트\"}"}
+
+      {"name" "get-site" "method" "GET" "path" "/api/sites/:id"
+       "description" "사이트 상세 — 통계·색인페이지·상태분포·오류·SEO진단·중복title 포함"
+       "params" {":id" "사이트 id (경로)"}
+       "returns" "{site, stats:{indexed,crawled,pending,errors}, pages, breakdown, errors, seo_pages, dup_titles}"
+       "example" "GET /api/sites/site_123456"}
+
+      {"name" "crawl-site" "method" "POST" "path" "/api/sites/:id/crawl"
+       "description" "크롤 실행 (별도 프로세스, robots.txt 준수, sitemap 발견, 증분 재크롤). 동기 — 완료까지 응답 대기"
+       "params" {":id" "사이트 id (경로)" "url" "시작 URL (선택, 기본 http://<domain>)"}
+       "returns" "{ok, stats, start_url}"
+       "example" "POST /api/sites/site_123456/crawl {\"url\":\"https://example.com\"}"}
+
+      {"name" "delete-site" "method" "POST" "path" "/api/sites/:id/delete"
+       "description" "사이트 + 색인 + 큐 삭제"
+       "params" {":id" "사이트 id (경로)"}
+       "returns" "{ok}"
+       "example" "POST /api/sites/site_123456/delete {}"}
+
+      {"name" "search" "method" "GET" "path" "/api/search"
+       "description" "색인 페이지 검색. 다중 키워드 AND, 제목 가중치 랭킹, 한글 조사 제거, 동의어 확장 자동 적용"
+       "params" {"q" "검색어 (필수, 공백으로 다중 키워드)" "site" "사이트 id 필터 (선택)"}
+       "returns" "{ok, query, total, results:[{url, title, domain, score, body_text, description}]}"
+       "example" "GET /api/search?q=프리랭%20대시보드"}
+
+      {"name" "track-click" "method" "POST" "path" "/api/click"
+       "description" "검색 결과 클릭 기록 (CTR 통계용)"
+       "params" {"query" "검색어" "url" "클릭한 URL" "position" "결과 내 순위 (1부터)"}
+       "returns" "{ok}"
+       "example" "POST /api/click {\"query\":\"프리랭\",\"url\":\"http://x/a\",\"position\":1}"}
+
+      {"name" "stats" "method" "GET" "path" "/api/stats"
+       "description" "검색 통계 — 검색어별 검색수·평균결과·클릭·요약. 결과 0건 검색어 = 색인 공백 신호"
+       "params" {}
+       "returns" "{ok, summary:{total_searches,unique_queries,total_clicks,zero_results}, queries:[{query,searches,avg_results,clicks}]}"
+       "example" "GET /api/stats"}
+
+      {"name" "list-synonyms" "method" "GET" "path" "/api/synonyms"
+       "description" "동의어 그룹 목록 (group_id별 term)"
+       "params" {}
+       "returns" "{ok, synonyms:[{group_id, term}]}"
+       "example" "GET /api/synonyms"}
+
+      {"name" "add-synonym" "method" "POST" "path" "/api/synonyms"
+       "description" "동의어 그룹 추가. 같은 그룹 단어는 검색 시 서로 매칭 (예: 프리랭=freelang)"
+       "params" {"terms" "동의어 배열 (2개 이상, 예: [\"프리랭\",\"freelang\"])"}
+       "returns" "{ok, group_id}"
+       "example" "POST /api/synonyms {\"terms\":[\"태스크\",\"tasks\"]}"}
+
+      {"name" "delete-synonym" "method" "POST" "path" "/api/synonyms/:gid/delete"
+       "description" "동의어 그룹 삭제"
+       "params" {":gid" "group_id (경로)"}
+       "returns" "{ok}"
+       "example" "POST /api/synonyms/syng_123/delete {}"}
+
+      {"name" "list-alerts" "method" "GET" "path" "/api/alerts"
+       "description" "활성 알림 (색인 급감/404 급증/5xx/크롤 실패). 크롤 시 스냅샷 비교로 자동 생성"
+       "params" {}
+       "returns" "{ok, total, alerts:[{id, site_id, domain, type, severity, message, ts}]}"
+       "example" "GET /api/alerts"}
+
+      {"name" "resolve-alert" "method" "POST" "path" "/api/alerts/:id/resolve"
+       "description" "알림 해제"
+       "params" {":id" "알림 id (경로)"}
+       "returns" "{ok}"
+       "example" "POST /api/alerts/alert_123/resolve {}"}
+    ]
+    "workflow_hint" "전형적 사용: add-site → crawl-site → search. 운영: stats(0건 검색어 확인) → add-synonym/crawl-site로 보강. 모니터링: list-alerts."
+  } 200))
