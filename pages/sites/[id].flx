@@ -52,6 +52,14 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
 .crawl-url{display:flex;gap:8px;margin-top:12px}
 .crawl-url input{flex:1;background:var(--raised);border:1px solid var(--faint);color:var(--tx);border-radius:8px;padding:9px 14px;font-size:.85rem;font-family:inherit;outline:none;transition:border-color .2s}
 .crawl-url input:focus{border-color:var(--pop)}
+.status-bar{display:flex;height:14px;border-radius:7px;overflow:hidden;margin-bottom:14px;background:var(--raised)}
+.status-bar div{transition:flex .3s}
+.status-legend{display:flex;gap:18px;flex-wrap:wrap;font-size:.8rem}
+.status-legend span{display:inline-flex;align-items:center;gap:6px;color:var(--dim)}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+.err-item{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--faint);font-size:.82rem}
+.err-item:last-child{border:none}
+.err-url{flex:1;color:var(--tx);word-break:break-all}
 @media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
@@ -82,6 +90,15 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
       <button class="btn" onclick="runCrawl()">크롤 시작</button>
     </div>
   </div>
+  <div class="section" id="breakdown-section" style="display:none">
+    <div class="section-head"><div class="section-title">상태코드 분포</div></div>
+    <div id="status-bar" class="status-bar"></div>
+    <div id="status-legend" class="status-legend"></div>
+  </div>
+  <div class="section" id="errors-section" style="display:none">
+    <div class="section-head"><div class="section-title" style="color:#f87171">오류 리포트</div></div>
+    <div id="errors-list"></div>
+  </div>
   <div class="section">
     <div class="section-head">
       <div class="section-title">색인된 페이지</div>
@@ -107,6 +124,8 @@ function loadStats(){
     document.getElementById('st-crawled').textContent=st.crawled||0;
     document.getElementById('st-pending').textContent=st.pending||0;
     document.getElementById('st-errors').textContent=st.errors||0;
+    renderBreakdown(d.breakdown||[]);
+    renderErrors(d.errors||[], d.queue_errors||[]);
     var pages=d.pages||[];
     var el=document.getElementById('pages-list');
     if(!pages.length){el.innerHTML='<div class="empty-data">아직 색인된 페이지가 없습니다</div>';return;}
@@ -121,6 +140,37 @@ function loadStats(){
         +'</div></div>';
     }).join('');
   });
+}
+function scColor(sc){return sc>=500?'#ef4444':sc>=400?'#f97316':sc>=300?'#f59e0b':sc>=200?'#10b981':'#6b7280';}
+function scLabel(sc){return sc>=500?'5xx 서버오류':sc>=400?'4xx 없음':sc>=300?'3xx 이동':sc>=200?'2xx 정상':'기타';}
+function renderBreakdown(bd){
+  var sec=document.getElementById('breakdown-section');
+  if(!bd.length){sec.style.display='none';return;}
+  sec.style.display='';
+  var total=bd.reduce(function(a,b){return a+b.cnt},0);
+  document.getElementById('status-bar').innerHTML=bd.map(function(b){
+    return '<div style="flex:'+b.cnt+';background:'+scColor(b.status_code)+'" title="'+b.status_code+': '+b.cnt+'"></div>';
+  }).join('');
+  document.getElementById('status-legend').innerHTML=bd.map(function(b){
+    var pct=total?Math.round(b.cnt/total*100):0;
+    return '<span><span class="dot" style="background:'+scColor(b.status_code)+'"></span>'
+      +b.status_code+' ('+scLabel(b.status_code)+') — <b style="color:var(--tx)">'+b.cnt+'</b> '+pct+'%</span>';
+  }).join('');
+}
+function renderErrors(errs,qErrs){
+  var sec=document.getElementById('errors-section');
+  if(!errs.length&&!qErrs.length){sec.style.display='none';return;}
+  sec.style.display='';
+  var html='';
+  errs.forEach(function(e){
+    html+='<div class="err-item"><span class="status-badge s4xx">'+e.status_code+'</span>'
+      +'<div class="err-url">'+e.url+'</div></div>';
+  });
+  qErrs.forEach(function(q){
+    html+='<div class="err-item"><span class="status-badge s-other">연결실패</span>'
+      +'<div class="err-url">'+q.url+'</div></div>';
+  });
+  document.getElementById('errors-list').innerHTML=html;
 }
 function loadPages(){loadStats();}
 function runCrawl(){

@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "time": "2026-06-03T00:08:48.162Z",
+  "time": "2026-06-03T00:13:12.470Z",
   "routes": [
     {
       "route": "/api/search",
@@ -56,15 +56,15 @@
     "_charts.flx"
   ],
   "sourceMap": {
-    "826-1012": "pages/api/search.flx",
-    "1015-1058": "pages/api/sites/[id]/crawl.flx",
-    "1061-1079": "pages/api/sites/[id]/delete.flx",
-    "1082-1098": "pages/api/sites/[id].flx",
-    "1101-1125": "pages/api/sites.flx",
-    "1128-1281": "pages/index.flx",
-    "1284-1403": "pages/search.flx",
-    "1406-1552": "pages/sites/[id].flx",
-    "1555-1640": "pages/sites/add.flx"
+    "826-1029": "pages/api/search.flx",
+    "1032-1075": "pages/api/sites/[id]/crawl.flx",
+    "1078-1096": "pages/api/sites/[id]/delete.flx",
+    "1099-1120": "pages/api/sites/[id].flx",
+    "1123-1147": "pages/api/sites.flx",
+    "1150-1303": "pages/index.flx",
+    "1306-1425": "pages/search.flx",
+    "1428-1624": "pages/sites/[id].flx",
+    "1627-1712": "pages/sites/add.flx"
   },
   "warnings": []
 }

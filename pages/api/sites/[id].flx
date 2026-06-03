@@ -10,5 +10,10 @@
         (server-json {"error" "Not found"} 404)
         (let [$stats (site-stats $id)
               $pages (page-list-by-site $id)]
-          (server-json {"site" $site "stats" $stats "pages" $pages} 200))))
+          (server-json {"site"      $site
+                        "stats"     $stats
+                        "pages"     $pages
+                        "breakdown" (site-status-breakdown $id)
+                        "errors"    (site-error-pages $id)
+                        "queue_errors" (site-queue-errors $id)} 200))))
     (catch $e (server-json {"error" (str $e)} 500))))

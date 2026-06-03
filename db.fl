@@ -138,6 +138,23 @@
   (db-query FLSC_DB "SELECT id, url, title, status_code, crawled_at FROM pages WHERE site_id=? ORDER BY crawled_at DESC LIMIT 50"
             [$site-id]))
 
+; ── Phase 3: 콘솔 리포트 집계 ──────────────────────────────
+
+; 상태코드별 색인 페이지 분포 [{status_code cnt}]
+(defn site-status-breakdown [$site-id]
+  (db-query FLSC_DB "SELECT status_code, COUNT(*) as cnt FROM pages WHERE site_id=? GROUP BY status_code ORDER BY status_code"
+            [$site-id]))
+
+; 오류 페이지 (4xx/5xx) URL 목록
+(defn site-error-pages [$site-id]
+  (db-query FLSC_DB "SELECT url, status_code FROM pages WHERE site_id=? AND status_code >= 400 ORDER BY status_code DESC, url LIMIT 30"
+            [$site-id]))
+
+; 크롤 실패(연결 자체 실패) URL 목록 — crawl_queue status='error'
+(defn site-queue-errors [$site-id]
+  (db-query FLSC_DB "SELECT url FROM crawl_queue WHERE site_id=? AND status='error' LIMIT 30"
+            [$site-id]))
+
 ; ── 크롤 큐 ───────────────────────────────────────────────
 
 (defn queue-add [$site-id $url $depth $lastmod]
