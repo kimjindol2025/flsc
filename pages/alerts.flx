@@ -1,0 +1,69 @@
+; pages/alerts.flx — 알림 목록
+
+(defn render [$req]
+  (server-html """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>알림 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--go:#10b981;--warn:#f59e0b;--err:#ef4444;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:820px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.logo{font-size:1.2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.alert{background:var(--surface);border:1px solid var(--rim);border-left-width:3px;border-radius:10px;padding:16px 18px;margin-bottom:10px;display:flex;align-items:center;gap:14px}
+.alert.critical{border-left-color:var(--err)}
+.alert.warn{border-left-color:var(--warn)}
+.sev{padding:3px 10px;border-radius:99px;font-size:.68rem;font-weight:800;text-transform:uppercase;flex-shrink:0}
+.sev.critical{background:rgba(239,68,68,.15);color:#f87171}
+.sev.warn{background:rgba(245,158,11,.15);color:#fbbf24}
+.a-body{flex:1}
+.a-msg{font-size:.9rem;color:var(--tx);font-weight:600}
+.a-meta{font-size:.72rem;color:var(--dim);margin-top:3px}
+.resolve{background:none;border:1px solid var(--faint);color:var(--dim);border-radius:8px;padding:6px 14px;font-size:.75rem;cursor:pointer;transition:all .2s}
+.resolve:hover{border-color:var(--go);color:var(--go)}
+.empty{text-align:center;padding:60px 20px;color:var(--dim);line-height:1.6}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--go);color:#fff;padding:12px 18px;border-radius:10px;font-size:.85rem;font-weight:600;display:none;z-index:99}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span style="color:var(--faint)">/</span>
+    <span class="logo">알림</span>
+  </div>
+  <div id="list"><div class="empty">로드 중…</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function toast(m){var e=document.getElementById('toast');e.textContent=m;e.style.display='block';setTimeout(function(){e.style.display='none'},2000);}
+function load(){
+  fetch('/api/alerts').then(function(r){return r.json()}).then(function(d){
+    var a=d.alerts||[];
+    if(!a.length){document.getElementById('list').innerHTML='<div class="empty"><div style="font-size:1.5rem;margin-bottom:10px">✅</div>활성 알림이 없습니다<br><span style="font-size:.8rem">사이트 상태가 정상입니다</span></div>';return;}
+    document.getElementById('list').innerHTML=a.map(function(x){
+      return '<div class="alert '+x.severity+'">'
+        +'<span class="sev '+x.severity+'">'+x.severity+'</span>'
+        +'<div class="a-body"><div class="a-msg">'+esc(x.message)+'</div>'
+        +'<div class="a-meta">'+esc(x.domain||x.site_id)+' · '+esc(x.ts)+'</div></div>'
+        +'<button class="resolve" onclick="resolve(\''+x.id+'\')">해제</button>'
+        +'</div>';
+    }).join('');
+  });
+}
+function resolve(id){
+  fetch('/api/alerts/'+id+'/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(){toast('해제됨');load()});
+}
+load();
+</script>
+</body>
+</html>
+"""))

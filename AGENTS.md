@@ -135,6 +135,9 @@ python3 /home/kimjin/freelang-v11/scripts/check-parens.py pages/mypage.flx
 
 | 경로 | 파일 |
 |------|------|
+| `/alerts` | pages/alerts.flx |
+| `/api/alerts/:id/resolve` | pages/api/alerts/[id]/resolve.flx |
+| `/api/alerts` | pages/api/alerts.flx |
 | `/api/click` | pages/api/click.flx |
 | `/api/search` | pages/api/search.flx |
 | `/api/sites/:id/crawl` | pages/api/sites/[id]/crawl.flx |

@@ -59,6 +59,15 @@
     term     TEXT NOT NULL
   )" [])
   (db-exec FLSC_DB "CREATE INDEX IF NOT EXISTS idx_syn_term ON synonyms(term)" [])
+  ; v0.8 알림
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS crawl_snapshots (
+    id TEXT PRIMARY KEY, site_id TEXT, indexed INTEGER, s4xx INTEGER,
+    s5xx INTEGER, qerr INTEGER, ts TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS alerts (
+    id TEXT PRIMARY KEY, site_id TEXT, type TEXT, severity TEXT,
+    message TEXT, resolved INTEGER DEFAULT 0, ts TEXT DEFAULT (datetime('now'))
+  )" [])
   (syn-seed)
   (println "[INFO] flsc FLSC_DB migrated"))
 
@@ -269,6 +278,69 @@
   (db-query FLSC_DB "SELECT title, COUNT(*) AS c FROM pages
              WHERE site_id=? AND title!='' GROUP BY title HAVING c>1 ORDER BY c DESC LIMIT 20"
             [$site-id]))
+
+; ── v0.8: 알림 (스냅샷 비교) ───────────────────────────────
+
+(defn snapshot-add [$sid $idx $s4 $s5 $qe]
+  (db-exec FLSC_DB "INSERT INTO crawl_snapshots (id, site_id, indexed, s4xx, s5xx, qerr) VALUES (?, ?, ?, ?, ?, ?)"
+           [(flsc-id "snap") $sid $idx $s4 $s5 $qe])
+  true)
+
+; 직전 스냅샷 (이번 것 저장 전 호출). 없으면 nil
+(defn snapshot-prev [$sid]
+  (let [$rows (db-query FLSC_DB "SELECT * FROM crawl_snapshots WHERE site_id=? ORDER BY ts DESC, id DESC LIMIT 1" [$sid])]
+    (if (> (length $rows) 0) (first $rows) nil)))
+
+(defn alert-add [$sid $type $sev $msg]
+  (db-exec FLSC_DB "INSERT INTO alerts (id, site_id, type, severity, message) VALUES (?, ?, ?, ?, ?)"
+           [(flsc-id "alert") $sid $type $sev $msg])
+  true)
+
+(defn alert-list-active []
+  (db-query FLSC_DB "SELECT a.*, s.domain FROM alerts a LEFT JOIN sites s ON a.site_id=s.id
+             WHERE a.resolved=0 ORDER BY a.ts DESC LIMIT 50" []))
+
+(defn alert-resolve [$id]
+  (db-exec FLSC_DB "UPDATE alerts SET resolved=1 WHERE id=?" [$id])
+  true)
+
+; s4xx/s5xx 집계 (breakdown에서 합산)
+(defn count-status-range [$breakdown $min $max]
+  (reduce (fn [$acc $r]
+            (let [$sc (get $r "status_code")]
+              (if (and (>= $sc $min) (< $sc $max)) (+ $acc (get $r "cnt")) $acc)))
+          0 $breakdown))
+
+; 크롤 완료 후 호출: 현재 지표 vs 직전 스냅샷 → 규칙 위반 시 alert
+(defn evaluate-alerts [$sid]
+  (let [$stats (site-stats $sid)
+        $bd    (site-status-breakdown $sid)
+        $idx   (get $stats "indexed")
+        $qe    (get $stats "errors")
+        $s4    (count-status-range $bd 400 500)
+        $s5    (count-status-range $bd 500 600)
+        $prev  (snapshot-prev $sid)]
+    (if $prev
+      (do
+        ; 색인 급감
+        (if (and (>= (get $prev "indexed") 5) (< $idx (* (get $prev "indexed") 0.7)))
+          (alert-add $sid "index_drop" "critical"
+            (str "색인 급감: " (get $prev "indexed") " → " $idx "페이지")) nil)
+        ; 404 급증
+        (if (>= $s4 (+ (get $prev "s4xx") 3))
+          (alert-add $sid "http_4xx" "warn"
+            (str "404 급증: " (get $prev "s4xx") " → " $s4 "건")) nil)
+        ; 5xx 발생
+        (if (>= $s5 (+ (get $prev "s5xx") 2))
+          (alert-add $sid "http_5xx" "warn"
+            (str "5xx 증가: " (get $prev "s5xx") " → " $s5 "건")) nil)
+        ; 크롤 실패 급증
+        (if (>= $qe (+ (get $prev "qerr") 3))
+          (alert-add $sid "crawl_fail" "warn"
+            (str "크롤 실패 급증: " (get $prev "qerr") " → " $qe "건")) nil))
+      nil)
+    (snapshot-add $sid $idx $s4 $s5 $qe)
+    true))
 
 ; ── v0.7: 검색 통계 ────────────────────────────────────────
 

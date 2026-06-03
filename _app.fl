@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-03T01:15:05.072Z
+; 생성: 2026-06-03T01:27:57.592Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -822,8 +822,82 @@ window.addEventListener('popstate',function(e){
           data))
       "</svg>")))
 
-; ── pages/api/click.flx ──
-; pages/api/click.flx — POST /api/click — 검색 결과 클릭 추적
+; ── pages/alerts.flx ──
+; pages/alerts.flx — 알림 목록
+
+(defn page_alerts__inner [req]
+  (server-html """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>알림 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);--pop:#6366f1;--go:#10b981;--warn:#f59e0b;--err:#ef4444;--tx:#dde1f0;--dim:#6b7280;--faint:#2a2a3a;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
+.wrap{max-width:820px;margin:0 auto;padding:36px 20px}
+.nav{display:flex;align-items:center;gap:10px;margin-bottom:28px}
+.back{color:var(--dim);text-decoration:none;font-size:.85rem}.back:hover{color:var(--tx)}
+.logo{font-size:1.2rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.alert{background:var(--surface);border:1px solid var(--rim);border-left-width:3px;border-radius:10px;padding:16px 18px;margin-bottom:10px;display:flex;align-items:center;gap:14px}
+.alert.critical{border-left-color:var(--err)}
+.alert.warn{border-left-color:var(--warn)}
+.sev{padding:3px 10px;border-radius:99px;font-size:.68rem;font-weight:800;text-transform:uppercase;flex-shrink:0}
+.sev.critical{background:rgba(239,68,68,.15);color:#f87171}
+.sev.warn{background:rgba(245,158,11,.15);color:#fbbf24}
+.a-body{flex:1}
+.a-msg{font-size:.9rem;color:var(--tx);font-weight:600}
+.a-meta{font-size:.72rem;color:var(--dim);margin-top:3px}
+.resolve{background:none;border:1px solid var(--faint);color:var(--dim);border-radius:8px;padding:6px 14px;font-size:.75rem;cursor:pointer;transition:all .2s}
+.resolve:hover{border-color:var(--go);color:var(--go)}
+.empty{text-align:center;padding:60px 20px;color:var(--dim);line-height:1.6}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--go);color:#fff;padding:12px 18px;border-radius:10px;font-size:.85rem;font-weight:600;display:none;z-index:99}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="nav">
+    <a href="/" class="back">← 대시보드</a>
+    <span style="color:var(--faint)">/</span>
+    <span class="logo">알림</span>
+  </div>
+  <div id="list"><div class="empty">로드 중…</div></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function toast(m){var e=document.getElementById('toast');e.textContent=m;e.style.display='block';setTimeout(function(){e.style.display='none'},2000);}
+function load(){
+  fetch('/api/alerts').then(function(r){return r.json()}).then(function(d){
+    var a=d.alerts||[];
+    if(!a.length){document.getElementById('list').innerHTML='<div class="empty"><div style="font-size:1.5rem;margin-bottom:10px">✅</div>활성 알림이 없습니다<br><span style="font-size:.8rem">사이트 상태가 정상입니다</span></div>';return;}
+    document.getElementById('list').innerHTML=a.map(function(x){
+      return '<div class="alert '+x.severity+'">'
+        +'<span class="sev '+x.severity+'">'+x.severity+'</span>'
+        +'<div class="a-body"><div class="a-msg">'+esc(x.message)+'</div>'
+        +'<div class="a-meta">'+esc(x.domain||x.site_id)+' · '+esc(x.ts)+'</div></div>'
+        +'<button class="resolve" onclick="resolve(\''+x.id+'\')">해제</button>'
+        +'</div>';
+    }).join('');
+  });
+}
+function resolve(id){
+  fetch('/api/alerts/'+id+'/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    .then(function(){toast('해제됨');load()});
+}
+load();
+</script>
+</body>
+</html>
+"""))
+(defn page_alerts [req]
+  (try (page_alerts__inner req)
+    (catch $err (dev-error-page "/alerts" (str $err)))))
+
+; ── pages/api/alerts/[id]/resolve.flx ──
+; pages/api/alerts/[id]/resolve.flx — POST /api/alerts/:id/resolve
 
 ; ── inlined: db.fl ──
 ; db.fl — flsc SQLite 스키마 + CRUD
@@ -887,6 +961,15 @@ window.addEventListener('popstate',function(e){
     term     TEXT NOT NULL
   )" [])
   (db-exec FLSC_DB "CREATE INDEX IF NOT EXISTS idx_syn_term ON synonyms(term)" [])
+  ; v0.8 알림
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS crawl_snapshots (
+    id TEXT PRIMARY KEY, site_id TEXT, indexed INTEGER, s4xx INTEGER,
+    s5xx INTEGER, qerr INTEGER, ts TEXT DEFAULT (datetime('now'))
+  )" [])
+  (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS alerts (
+    id TEXT PRIMARY KEY, site_id TEXT, type TEXT, severity TEXT,
+    message TEXT, resolved INTEGER DEFAULT 0, ts TEXT DEFAULT (datetime('now'))
+  )" [])
   (syn-seed)
   (println "[INFO] flsc FLSC_DB migrated"))
 
@@ -1098,6 +1181,69 @@ window.addEventListener('popstate',function(e){
              WHERE site_id=? AND title!='' GROUP BY title HAVING c>1 ORDER BY c DESC LIMIT 20"
             [$site-id]))
 
+; ── v0.8: 알림 (스냅샷 비교) ───────────────────────────────
+
+(defn snapshot-add [$sid $idx $s4 $s5 $qe]
+  (db-exec FLSC_DB "INSERT INTO crawl_snapshots (id, site_id, indexed, s4xx, s5xx, qerr) VALUES (?, ?, ?, ?, ?, ?)"
+           [(flsc-id "snap") $sid $idx $s4 $s5 $qe])
+  true)
+
+; 직전 스냅샷 (이번 것 저장 전 호출). 없으면 nil
+(defn snapshot-prev [$sid]
+  (let [$rows (db-query FLSC_DB "SELECT * FROM crawl_snapshots WHERE site_id=? ORDER BY ts DESC, id DESC LIMIT 1" [$sid])]
+    (if (> (length $rows) 0) (first $rows) nil)))
+
+(defn alert-add [$sid $type $sev $msg]
+  (db-exec FLSC_DB "INSERT INTO alerts (id, site_id, type, severity, message) VALUES (?, ?, ?, ?, ?)"
+           [(flsc-id "alert") $sid $type $sev $msg])
+  true)
+
+(defn alert-list-active []
+  (db-query FLSC_DB "SELECT a.*, s.domain FROM alerts a LEFT JOIN sites s ON a.site_id=s.id
+             WHERE a.resolved=0 ORDER BY a.ts DESC LIMIT 50" []))
+
+(defn alert-resolve [$id]
+  (db-exec FLSC_DB "UPDATE alerts SET resolved=1 WHERE id=?" [$id])
+  true)
+
+; s4xx/s5xx 집계 (breakdown에서 합산)
+(defn count-status-range [$breakdown $min $max]
+  (reduce (fn [$acc $r]
+            (let [$sc (get $r "status_code")]
+              (if (and (>= $sc $min) (< $sc $max)) (+ $acc (get $r "cnt")) $acc)))
+          0 $breakdown))
+
+; 크롤 완료 후 호출: 현재 지표 vs 직전 스냅샷 → 규칙 위반 시 alert
+(defn evaluate-alerts [$sid]
+  (let [$stats (site-stats $sid)
+        $bd    (site-status-breakdown $sid)
+        $idx   (get $stats "indexed")
+        $qe    (get $stats "errors")
+        $s4    (count-status-range $bd 400 500)
+        $s5    (count-status-range $bd 500 600)
+        $prev  (snapshot-prev $sid)]
+    (if $prev
+      (do
+        ; 색인 급감
+        (if (and (>= (get $prev "indexed") 5) (< $idx (* (get $prev "indexed") 0.7)))
+          (alert-add $sid "index_drop" "critical"
+            (str "색인 급감: " (get $prev "indexed") " → " $idx "페이지")) nil)
+        ; 404 급증
+        (if (>= $s4 (+ (get $prev "s4xx") 3))
+          (alert-add $sid "http_4xx" "warn"
+            (str "404 급증: " (get $prev "s4xx") " → " $s4 "건")) nil)
+        ; 5xx 발생
+        (if (>= $s5 (+ (get $prev "s5xx") 2))
+          (alert-add $sid "http_5xx" "warn"
+            (str "5xx 증가: " (get $prev "s5xx") " → " $s5 "건")) nil)
+        ; 크롤 실패 급증
+        (if (>= $qe (+ (get $prev "qerr") 3))
+          (alert-add $sid "crawl_fail" "warn"
+            (str "크롤 실패 급증: " (get $prev "qerr") " → " $qe "건")) nil))
+      nil)
+    (snapshot-add $sid $idx $s4 $s5 $qe)
+    true))
+
 ; ── v0.7: 검색 통계 ────────────────────────────────────────
 
 (defn search-log-add [$query $result-count]
@@ -1159,6 +1305,41 @@ window.addEventListener('popstate',function(e){
 ; 초기화
 (db-migrate)
 ; ── end: db.fl ──
+
+(defn page_api_alerts_id_resolve__inner [req]
+  (server-json {"error" "POST only"} 405))
+
+(defn page_api_alerts_id_resolve_post__inner [req]
+  (try
+    (let [$id (get (get req "params") "id")]
+      (alert-resolve $id)
+      (server-json {"ok" true} 200))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_alerts_id_resolve [req]
+  (try (page_api_alerts_id_resolve__inner req)
+    (catch $err (dev-error-page "/api/alerts/:id/resolve" (str $err)))))
+(defn page_api_alerts_id_resolve_post [req]
+  (try (page_api_alerts_id_resolve_post__inner req)
+    (catch $err (dev-error-page "/api/alerts/:id/resolve [POST]" (str $err)))))
+
+; ── pages/api/alerts.flx ──
+; pages/api/alerts.flx — GET /api/alerts — 활성 알림 목록
+
+; (load already inlined)
+
+(defn page_api_alerts__inner [req]
+  (try
+    (let [$alerts (alert-list-active)]
+      (server-json {"ok" true "total" (length $alerts) "alerts" $alerts} 200))
+    (catch $e (server-json {"error" (str $e)} 500))))
+(defn page_api_alerts [req]
+  (try (page_api_alerts__inner req)
+    (catch $err (dev-error-page "/api/alerts" (str $err)))))
+
+; ── pages/api/click.flx ──
+; pages/api/click.flx — POST /api/click — 검색 결과 클릭 추적
+
+; (load already inlined)
 
 (defn page_api_click__inner [req]
   (server-json {"error" "POST only"} 405))
@@ -1445,9 +1626,11 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
       <a href="/search" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">검색</a>
       <a href="/stats" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">통계</a>
       <a href="/synonyms" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">동의어</a>
+      <a href="/alerts" id="nav-alerts" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">알림</a>
       <a href="/sites/add" class="btn btn-sm">+ 사이트 등록</a>
     </div>
   </div>
+  <div id="alert-banner" style="display:none;background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:12px;padding:14px 18px;margin-bottom:20px"></div>
   <div class="search-bar">
     <input id="q" placeholder="전체 색인에서 검색..." onkeydown="if(event.key==='Enter')doSearch()">
     <button class="btn" onclick="doSearch()">검색</button>
@@ -1530,7 +1713,20 @@ function del(id){
   fetch('/api/sites/'+id+'/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
     .then(function(){toast('삭제됨');load()});
 }
-load();
+function loadAlerts(){
+  fetch('/api/alerts').then(function(r){return r.json()}).then(function(d){
+    var a=d.alerts||[];
+    if(a.length){
+      document.getElementById('nav-alerts').textContent='알림 '+a.length;
+      var b=document.getElementById('alert-banner');
+      b.style.display='block';
+      var crit=a.filter(function(x){return x.severity==='critical'}).length;
+      b.innerHTML='<a href="/alerts" style="color:#f87171;text-decoration:none;font-weight:600">⚠ 활성 알림 '+a.length+'건'
+        +(crit?' (critical '+crit+')':'')+' — '+(a[0].message||'')+' →</a>';
+    }
+  }).catch(function(){});
+}
+load();loadAlerts();
 </script>
 </body>
 </html>
@@ -2173,6 +2369,10 @@ load();
   (try (page_synonyms__inner req)
     (catch $err (dev-error-page "/synonyms" (str $err)))))
 
+(server-get "/alerts" "page_alerts")
+(server-get "/api/alerts/:id/resolve" "page_api_alerts_id_resolve")
+(server-post "/api/alerts/:id/resolve" "page_api_alerts_id_resolve_post")
+(server-get "/api/alerts" "page_api_alerts")
 (server-get "/api/click" "page_api_click")
 (server-post "/api/click" "page_api_click_post")
 (server-get "/api/search" "page_api_search")

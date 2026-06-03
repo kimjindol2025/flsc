@@ -1,7 +1,22 @@
 {
   "ok": true,
-  "time": "2026-06-03T01:15:05.162Z",
+  "time": "2026-06-03T01:27:57.989Z",
   "routes": [
+    {
+      "route": "/alerts",
+      "file": "pages/alerts.flx",
+      "fn": "page_alerts"
+    },
+    {
+      "route": "/api/alerts/:id/resolve",
+      "file": "pages/api/alerts/[id]/resolve.flx",
+      "fn": "page_api_alerts_id_resolve"
+    },
+    {
+      "route": "/api/alerts",
+      "file": "pages/api/alerts.flx",
+      "fn": "page_api_alerts"
+    },
     {
       "route": "/api/click",
       "file": "pages/api/click.flx",
@@ -86,21 +101,24 @@
     "_charts.flx"
   ],
   "sourceMap": {
-    "826-1183": "pages/api/click.flx",
-    "1186-1202": "pages/api/search.flx",
-    "1205-1248": "pages/api/sites/[id]/crawl.flx",
-    "1251-1269": "pages/api/sites/[id]/delete.flx",
-    "1272-1295": "pages/api/sites/[id].flx",
-    "1298-1322": "pages/api/sites.flx",
-    "1325-1337": "pages/api/stats.flx",
-    "1340-1358": "pages/api/synonyms/[gid]/delete.flx",
-    "1361-1384": "pages/api/synonyms.flx",
-    "1387-1542": "pages/index.flx",
-    "1545-1669": "pages/search.flx",
-    "1672-1915": "pages/sites/[id].flx",
-    "1918-1986": "pages/sites/add.flx",
-    "1989-2082": "pages/stats.flx",
-    "2085-2200": "pages/synonyms.flx"
+    "826-897": "pages/alerts.flx",
+    "900-1323": "pages/api/alerts/[id]/resolve.flx",
+    "1326-1337": "pages/api/alerts.flx",
+    "1340-1364": "pages/api/click.flx",
+    "1367-1383": "pages/api/search.flx",
+    "1386-1429": "pages/api/sites/[id]/crawl.flx",
+    "1432-1450": "pages/api/sites/[id]/delete.flx",
+    "1453-1476": "pages/api/sites/[id].flx",
+    "1479-1503": "pages/api/sites.flx",
+    "1506-1518": "pages/api/stats.flx",
+    "1521-1539": "pages/api/synonyms/[gid]/delete.flx",
+    "1542-1565": "pages/api/synonyms.flx",
+    "1568-1738": "pages/index.flx",
+    "1741-1865": "pages/search.flx",
+    "1868-2111": "pages/sites/[id].flx",
+    "2114-2182": "pages/sites/add.flx",
+    "2185-2278": "pages/stats.flx",
+    "2281-2400": "pages/synonyms.flx"
   },
   "warnings": []
 }

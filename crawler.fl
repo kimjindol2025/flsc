@@ -221,6 +221,7 @@
               (println (str "[INFO] sitemap 시드 " $seeded "개 URL")))
             (println (str "[INFO] robots disallow " (length $dis) "건"))
             (crawl-loop $site-id 0 MAX_PAGES $dis)
+            (evaluate-alerts $site-id)   ; v0.8: 스냅샷 + 직전 비교 → 알림
             (site-stats $site-id)))))
     (catch $e
       (println (str "[ERROR] crawl-site: " $e))

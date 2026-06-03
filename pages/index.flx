@@ -59,9 +59,11 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
       <a href="/search" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">검색</a>
       <a href="/stats" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">통계</a>
       <a href="/synonyms" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">동의어</a>
+      <a href="/alerts" id="nav-alerts" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">알림</a>
       <a href="/sites/add" class="btn btn-sm">+ 사이트 등록</a>
     </div>
   </div>
+  <div id="alert-banner" style="display:none;background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:12px;padding:14px 18px;margin-bottom:20px"></div>
   <div class="search-bar">
     <input id="q" placeholder="전체 색인에서 검색..." onkeydown="if(event.key==='Enter')doSearch()">
     <button class="btn" onclick="doSearch()">검색</button>
@@ -144,7 +146,20 @@ function del(id){
   fetch('/api/sites/'+id+'/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
     .then(function(){toast('삭제됨');load()});
 }
-load();
+function loadAlerts(){
+  fetch('/api/alerts').then(function(r){return r.json()}).then(function(d){
+    var a=d.alerts||[];
+    if(a.length){
+      document.getElementById('nav-alerts').textContent='알림 '+a.length;
+      var b=document.getElementById('alert-banner');
+      b.style.display='block';
+      var crit=a.filter(function(x){return x.severity==='critical'}).length;
+      b.innerHTML='<a href="/alerts" style="color:#f87171;text-decoration:none;font-weight:600">⚠ 활성 알림 '+a.length+'건'
+        +(crit?' (critical '+crit+')':'')+' — '+(a[0].message||'')+' →</a>';
+    }
+  }).catch(function(){});
+}
+load();loadAlerts();
 </script>
 </body>
 </html>

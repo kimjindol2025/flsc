@@ -1,0 +1,9 @@
+; pages/api/alerts.flx — GET /api/alerts — 활성 알림 목록
+
+(load "db.fl")
+
+(defn render [$req]
+  (try
+    (let [$alerts (alert-list-active)]
+      (server-json {"ok" true "total" (length $alerts) "alerts" $alerts} 200))
+    (catch $e (server-json {"error" (str $e)} 500))))

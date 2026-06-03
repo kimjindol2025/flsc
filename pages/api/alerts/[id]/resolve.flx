@@ -1,0 +1,13 @@
+; pages/api/alerts/[id]/resolve.flx — POST /api/alerts/:id/resolve
+
+(load "db.fl")
+
+(defn render [$req]
+  (server-json {"error" "POST only"} 405))
+
+(defn render_post [req]
+  (try
+    (let [$id (get (get req "params") "id")]
+      (alert-resolve $id)
+      (server-json {"ok" true} 200))
+    (catch $e (server-json {"error" (str $e)} 500))))
