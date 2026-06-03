@@ -3,14 +3,15 @@
 ; ── HTML 파서 헬퍼 ─────────────────────────────────────────
 
 ; open/close 위치를 원본에서 직접 찾아 콘텐츠만 슬라이스.
-; (기존엔 $start부터 끝까지 전체를 복사 → 48KB HTML에서 GC 폭발로 5초+)
+; close는 반드시 $start 이후에서 검색 (str-index-of from 오프셋).
+; ">" 같은 흔한 close가 open 앞의 ">"에 걸리는 버그 방지.
 (defn idx-between [$text $open $close]
   (let [$i1 (str-index-of $text $open)]
     (if (< $i1 0)
       ""
       (let [$start (+ $i1 (length $open))
-            $i2    (str-index-of $text $close)]
-        (if (or (< $i2 0) (< $i2 $start))
+            $i2    (str-index-of $text $close $start)]
+        (if (< $i2 0)
           ""
           (str-trim (str-slice $text $start $i2)))))))
 
@@ -51,14 +52,20 @@
   (let [$title (str-trim (idx-between $html "<title>" "</title>"))
         $desc-tag (idx-between $html "name=\"description\"" ">")
         $desc  (idx-attr (str "x" $desc-tag) "content")
-        $h1    (str-trim (strip-tags (idx-between $html "<h1" "</h1>")))
+        ; <h1 ...> 의 여는 태그 닫는 ">" 이후만 (idx-between은 "<h1" 다음부터라 ">..." 포함)
+        $h1-raw (idx-between $html "<h1" "</h1>")
+        $h1-gt  (str-index-of $h1-raw ">")
+        $h1    (str-trim (strip-tags (if (>= $h1-gt 0) (str-slice $h1-raw (+ $h1-gt 1) (length $h1-raw)) $h1-raw)))
+        ; <link rel="canonical" href="..."> 추출
+        $canon-tag (idx-between $html "rel=\"canonical\"" ">")
+        $canon (idx-attr (str "x" $canon-tag) "href")
         ; <body> 시작부터 BODY_SCAN자만 슬라이스 → strip (전체 body 복사 회피)
         $bstart (str-index-of $html "<body")
         $bsrc   (if (< $bstart 0)
                   (str-slice $html 0 BODY_SCAN)
                   (str-slice $html $bstart (min (+ $bstart BODY_SCAN) (length $html))))
         $body  (str-trim (strip-tags $bsrc))]
-    {"title" $title "description" $desc "h1" $h1 "body" $body}))
+    {"title" $title "description" $desc "h1" $h1 "canonical" $canon "body" $body}))
 
 ; ── 색인 저장 ──────────────────────────────────────────────
 
@@ -68,8 +75,9 @@
           $title  (get $parsed "title")
           $desc   (get $parsed "description")
           $h1     (get $parsed "h1")
+          $canon  (get $parsed "canonical")
           $body   (get $parsed "body")]
-      (page-save $site-id $url $title $desc $h1 $body $status $hash)
+      (page-save $site-id $url $title $desc $h1 $body $status $hash $canon)
       {"ok" true "title" $title "url" $url})
     (catch $e
       (println (str "[ERROR] index-page: " $e))

@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "time": "2026-06-03T00:55:34.828Z",
+  "time": "2026-06-03T01:15:05.162Z",
   "routes": [
     {
       "route": "/api/click",
@@ -86,21 +86,21 @@
     "_charts.flx"
   ],
   "sourceMap": {
-    "826-1167": "pages/api/click.flx",
-    "1170-1186": "pages/api/search.flx",
-    "1189-1232": "pages/api/sites/[id]/crawl.flx",
-    "1235-1253": "pages/api/sites/[id]/delete.flx",
-    "1256-1277": "pages/api/sites/[id].flx",
-    "1280-1304": "pages/api/sites.flx",
-    "1307-1319": "pages/api/stats.flx",
-    "1322-1340": "pages/api/synonyms/[gid]/delete.flx",
-    "1343-1366": "pages/api/synonyms.flx",
-    "1369-1524": "pages/index.flx",
-    "1527-1651": "pages/search.flx",
-    "1654-1850": "pages/sites/[id].flx",
-    "1853-1921": "pages/sites/add.flx",
-    "1924-2017": "pages/stats.flx",
-    "2020-2135": "pages/synonyms.flx"
+    "826-1183": "pages/api/click.flx",
+    "1186-1202": "pages/api/search.flx",
+    "1205-1248": "pages/api/sites/[id]/crawl.flx",
+    "1251-1269": "pages/api/sites/[id]/delete.flx",
+    "1272-1295": "pages/api/sites/[id].flx",
+    "1298-1322": "pages/api/sites.flx",
+    "1325-1337": "pages/api/stats.flx",
+    "1340-1358": "pages/api/synonyms/[gid]/delete.flx",
+    "1361-1384": "pages/api/synonyms.flx",
+    "1387-1542": "pages/index.flx",
+    "1545-1669": "pages/search.flx",
+    "1672-1915": "pages/sites/[id].flx",
+    "1918-1986": "pages/sites/add.flx",
+    "1989-2082": "pages/stats.flx",
+    "2085-2200": "pages/synonyms.flx"
   },
   "warnings": []
 }

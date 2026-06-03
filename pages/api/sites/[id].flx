@@ -15,5 +15,7 @@
                         "pages"     $pages
                         "breakdown" (site-status-breakdown $id)
                         "errors"    (site-error-pages $id)
-                        "queue_errors" (site-queue-errors $id)} 200))))
+                        "queue_errors" (site-queue-errors $id)
+                        "seo_pages" (site-seo-pages $id)
+                        "dup_titles" (site-dup-titles $id)} 200))))
     (catch $e (server-json {"error" (str $e)} 500))))

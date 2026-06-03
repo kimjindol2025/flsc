@@ -60,6 +60,17 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
 .err-item{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--faint);font-size:.82rem}
 .err-item:last-child{border:none}
 .err-url{flex:1;color:var(--tx);word-break:break-all}
+.seo-summary{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.seo-card{background:var(--raised);border-radius:8px;padding:10px 16px;text-align:center;min-width:90px}
+.seo-card .n{font-size:1.4rem;font-weight:800}
+.seo-card .l{font-size:.68rem;color:var(--dim);margin-top:2px}
+.seo-card.bad .n{color:#f87171}.seo-card.ok .n{color:#34d399}
+.seo-item{display:flex;align-items:flex-start;gap:8px;padding:9px 0;border-bottom:1px solid var(--faint);font-size:.82rem;flex-wrap:wrap}
+.seo-item:last-child{border:none}
+.seo-url{flex:1;color:var(--tx);word-break:break-all;min-width:200px}
+.badge-x{background:rgba(239,68,68,.12);color:#f87171;border:1px solid rgba(239,68,68,.2);padding:2px 8px;border-radius:4px;font-size:.68rem;font-weight:700}
+.badge-w{background:rgba(245,158,11,.12);color:#fbbf24;border:1px solid rgba(245,158,11,.2);padding:2px 8px;border-radius:4px;font-size:.68rem;font-weight:700}
+.seo-ok{color:#34d399;font-size:.82rem;padding:8px 0}
 @media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
@@ -99,6 +110,11 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
     <div class="section-head"><div class="section-title" style="color:#f87171">오류 리포트</div></div>
     <div id="errors-list"></div>
   </div>
+  <div class="section" id="seo-section" style="display:none">
+    <div class="section-head"><div class="section-title" style="color:#fbbf24">SEO 진단</div></div>
+    <div id="seo-summary" class="seo-summary"></div>
+    <div id="seo-list"></div>
+  </div>
   <div class="section">
     <div class="section-head">
       <div class="section-title">색인된 페이지</div>
@@ -126,6 +142,7 @@ function loadStats(){
     document.getElementById('st-errors').textContent=st.errors||0;
     renderBreakdown(d.breakdown||[]);
     renderErrors(d.errors||[], d.queue_errors||[]);
+    renderSeo(d.seo_pages||[], d.dup_titles||[]);
     var pages=d.pages||[];
     var el=document.getElementById('pages-list');
     if(!pages.length){el.innerHTML='<div class="empty-data">아직 색인된 페이지가 없습니다</div>';return;}
@@ -171,6 +188,36 @@ function renderErrors(errs,qErrs){
       +'<div class="err-url">'+q.url+'</div></div>';
   });
   document.getElementById('errors-list').innerHTML=html;
+}
+function escH(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function renderSeo(pages,dups){
+  var sec=document.getElementById('seo-section');
+  if(!pages.length){sec.style.display='none';return;}
+  sec.style.display='';
+  var c={title:0,desc:0,h1:0,canon:0};
+  var rows=[];
+  pages.forEach(function(p){
+    var badges=[];
+    if(!p.title){c.title++;badges.push('<span class="badge-x">✗ title</span>');}
+    else if(p.tl<10) badges.push('<span class="badge-w">⚠ title 짧음('+p.tl+')</span>');
+    else if(p.tl>60) badges.push('<span class="badge-w">⚠ title 김('+p.tl+')</span>');
+    if(!p.description){c.desc++;badges.push('<span class="badge-x">✗ desc</span>');}
+    else if(p.dl>160) badges.push('<span class="badge-w">⚠ desc 김('+p.dl+')</span>');
+    if(!p.h1){c.h1++;badges.push('<span class="badge-x">✗ h1</span>');}
+    if(!p.canonical){c.canon++;badges.push('<span class="badge-x">✗ canonical</span>');}
+    if(badges.length) rows.push('<div class="seo-item"><div class="seo-url">'+escH(p.url)+'</div><div style="display:flex;gap:6px;flex-wrap:wrap">'+badges.join('')+'</div></div>');
+  });
+  function card(n,l){return '<div class="seo-card '+(n>0?'bad':'ok')+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>';}
+  document.getElementById('seo-summary').innerHTML=
+    card(c.title,'title 없음')+card(c.desc,'desc 없음')+card(c.h1,'h1 없음')
+    +card(c.canon,'canonical 없음')+card(dups.length,'중복 title');
+  var dupHtml='';
+  if(dups.length){
+    dupHtml='<div style="margin:14px 0 8px;font-size:.72rem;color:var(--dim);font-weight:700">중복 제목</div>'
+      +dups.map(function(d){return '<div class="seo-item"><div class="seo-url">'+escH(d.title)+'</div><span class="badge-w">'+d.c+'개 중복</span></div>'}).join('');
+  }
+  document.getElementById('seo-list').innerHTML=
+    (rows.length?rows.join(''):'<div class="seo-ok">✓ 색인 '+pages.length+'p, 페이지별 SEO 이슈 없음</div>')+dupHtml;
 }
 function loadPages(){loadStats();}
 function runCrawl(){

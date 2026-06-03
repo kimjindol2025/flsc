@@ -37,6 +37,7 @@
   ; Phase B 마이그레이션 (SQLite ALTER는 IF NOT EXISTS 미지원 → 중복 시 catch)
   (db-add-column "pages" "content_hash TEXT")
   (db-add-column "crawl_queue" "lastmod TEXT")
+  (db-add-column "pages" "canonical TEXT")
   ; v0.7 검색 통계 테이블
   (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS search_log (
     id           TEXT PRIMARY KEY,
@@ -115,16 +116,16 @@
 
 ; ── 페이지 CRUD ────────────────────────────────────────────
 
-(defn page-save [$site-id $url $title $desc $h1 $body $status $hash]
+(defn page-save [$site-id $url $title $desc $h1 $body $status $hash $canonical]
   (let [$id (flsc-id "page")]
     (try
-      (db-exec FLSC_DB "INSERT INTO pages (id, site_id, url, title, description, h1, body_text, status_code, content_hash)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-               [$id $site-id $url $title $desc $h1 $body $status $hash])
+      (db-exec FLSC_DB "INSERT INTO pages (id, site_id, url, title, description, h1, body_text, status_code, content_hash, canonical)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+               [$id $site-id $url $title $desc $h1 $body $status $hash (or $canonical "")])
       (catch $e
-        (db-exec FLSC_DB "UPDATE pages SET site_id=?, title=?, description=?, h1=?, body_text=?, status_code=?, content_hash=?, crawled_at=datetime('now')
+        (db-exec FLSC_DB "UPDATE pages SET site_id=?, title=?, description=?, h1=?, body_text=?, status_code=?, content_hash=?, canonical=?, crawled_at=datetime('now')
                      WHERE url=?"
-                 [$site-id $title $desc $h1 $body $status $hash $url])))
+                 [$site-id $title $desc $h1 $body $status $hash (or $canonical "") $url])))
     true))
 
 ; 증분 판단용: 기존 페이지의 crawled_at + content_hash 조회 (없으면 nil)
@@ -252,6 +253,21 @@
 ; 크롤 실패(연결 자체 실패) URL 목록 — crawl_queue status='error'
 (defn site-queue-errors [$site-id]
   (db-query FLSC_DB "SELECT url FROM crawl_queue WHERE site_id=? AND status='error' LIMIT 30"
+            [$site-id]))
+
+; ── v0.6: SEO 진단 ─────────────────────────────────────────
+
+; status 200 페이지의 SEO 필드 + 길이 (이슈 판정은 UI에서)
+(defn site-seo-pages [$site-id]
+  (db-query FLSC_DB "SELECT url, title, description, h1, canonical,
+             LENGTH(title) AS tl, LENGTH(description) AS dl
+             FROM pages WHERE site_id=? AND status_code=200 ORDER BY url LIMIT 100"
+            [$site-id]))
+
+; 중복 title (같은 제목 2+ 페이지)
+(defn site-dup-titles [$site-id]
+  (db-query FLSC_DB "SELECT title, COUNT(*) AS c FROM pages
+             WHERE site_id=? AND title!='' GROUP BY title HAVING c>1 ORDER BY c DESC LIMIT 20"
             [$site-id]))
 
 ; ── v0.7: 검색 통계 ────────────────────────────────────────

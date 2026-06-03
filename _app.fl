@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-03T00:55:34.739Z
+; 생성: 2026-06-03T01:15:05.072Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -865,6 +865,7 @@ window.addEventListener('popstate',function(e){
   ; Phase B 마이그레이션 (SQLite ALTER는 IF NOT EXISTS 미지원 → 중복 시 catch)
   (db-add-column "pages" "content_hash TEXT")
   (db-add-column "crawl_queue" "lastmod TEXT")
+  (db-add-column "pages" "canonical TEXT")
   ; v0.7 검색 통계 테이블
   (db-exec FLSC_DB "CREATE TABLE IF NOT EXISTS search_log (
     id           TEXT PRIMARY KEY,
@@ -943,16 +944,16 @@ window.addEventListener('popstate',function(e){
 
 ; ── 페이지 CRUD ────────────────────────────────────────────
 
-(defn page-save [$site-id $url $title $desc $h1 $body $status $hash]
+(defn page-save [$site-id $url $title $desc $h1 $body $status $hash $canonical]
   (let [$id (flsc-id "page")]
     (try
-      (db-exec FLSC_DB "INSERT INTO pages (id, site_id, url, title, description, h1, body_text, status_code, content_hash)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-               [$id $site-id $url $title $desc $h1 $body $status $hash])
+      (db-exec FLSC_DB "INSERT INTO pages (id, site_id, url, title, description, h1, body_text, status_code, content_hash, canonical)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+               [$id $site-id $url $title $desc $h1 $body $status $hash (or $canonical "")])
       (catch $e
-        (db-exec FLSC_DB "UPDATE pages SET site_id=?, title=?, description=?, h1=?, body_text=?, status_code=?, content_hash=?, crawled_at=datetime('now')
+        (db-exec FLSC_DB "UPDATE pages SET site_id=?, title=?, description=?, h1=?, body_text=?, status_code=?, content_hash=?, canonical=?, crawled_at=datetime('now')
                      WHERE url=?"
-                 [$site-id $title $desc $h1 $body $status $hash $url])))
+                 [$site-id $title $desc $h1 $body $status $hash (or $canonical "") $url])))
     true))
 
 ; 증분 판단용: 기존 페이지의 crawled_at + content_hash 조회 (없으면 nil)
@@ -1080,6 +1081,21 @@ window.addEventListener('popstate',function(e){
 ; 크롤 실패(연결 자체 실패) URL 목록 — crawl_queue status='error'
 (defn site-queue-errors [$site-id]
   (db-query FLSC_DB "SELECT url FROM crawl_queue WHERE site_id=? AND status='error' LIMIT 30"
+            [$site-id]))
+
+; ── v0.6: SEO 진단 ─────────────────────────────────────────
+
+; status 200 페이지의 SEO 필드 + 길이 (이슈 판정은 UI에서)
+(defn site-seo-pages [$site-id]
+  (db-query FLSC_DB "SELECT url, title, description, h1, canonical,
+             LENGTH(title) AS tl, LENGTH(description) AS dl
+             FROM pages WHERE site_id=? AND status_code=200 ORDER BY url LIMIT 100"
+            [$site-id]))
+
+; 중복 title (같은 제목 2+ 페이지)
+(defn site-dup-titles [$site-id]
+  (db-query FLSC_DB "SELECT title, COUNT(*) AS c FROM pages
+             WHERE site_id=? AND title!='' GROUP BY title HAVING c>1 ORDER BY c DESC LIMIT 20"
             [$site-id]))
 
 ; ── v0.7: 검색 통계 ────────────────────────────────────────
@@ -1270,7 +1286,9 @@ window.addEventListener('popstate',function(e){
                         "pages"     $pages
                         "breakdown" (site-status-breakdown $id)
                         "errors"    (site-error-pages $id)
-                        "queue_errors" (site-queue-errors $id)} 200))))
+                        "queue_errors" (site-queue-errors $id)
+                        "seo_pages" (site-seo-pages $id)
+                        "dup_titles" (site-dup-titles $id)} 200))))
     (catch $e (server-json {"error" (str $e)} 500))))
 (defn page_api_sites_id [req]
   (try (page_api_sites_id__inner req)
@@ -1713,6 +1731,17 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
 .err-item{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--faint);font-size:.82rem}
 .err-item:last-child{border:none}
 .err-url{flex:1;color:var(--tx);word-break:break-all}
+.seo-summary{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.seo-card{background:var(--raised);border-radius:8px;padding:10px 16px;text-align:center;min-width:90px}
+.seo-card .n{font-size:1.4rem;font-weight:800}
+.seo-card .l{font-size:.68rem;color:var(--dim);margin-top:2px}
+.seo-card.bad .n{color:#f87171}.seo-card.ok .n{color:#34d399}
+.seo-item{display:flex;align-items:flex-start;gap:8px;padding:9px 0;border-bottom:1px solid var(--faint);font-size:.82rem;flex-wrap:wrap}
+.seo-item:last-child{border:none}
+.seo-url{flex:1;color:var(--tx);word-break:break-all;min-width:200px}
+.badge-x{background:rgba(239,68,68,.12);color:#f87171;border:1px solid rgba(239,68,68,.2);padding:2px 8px;border-radius:4px;font-size:.68rem;font-weight:700}
+.badge-w{background:rgba(245,158,11,.12);color:#fbbf24;border:1px solid rgba(245,158,11,.2);padding:2px 8px;border-radius:4px;font-size:.68rem;font-weight:700}
+.seo-ok{color:#34d399;font-size:.82rem;padding:8px 0}
 @media(max-width:600px){.stats{grid-template-columns:repeat(2,1fr)}}
 </style>
 </head>
@@ -1752,6 +1781,11 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
     <div class="section-head"><div class="section-title" style="color:#f87171">오류 리포트</div></div>
     <div id="errors-list"></div>
   </div>
+  <div class="section" id="seo-section" style="display:none">
+    <div class="section-head"><div class="section-title" style="color:#fbbf24">SEO 진단</div></div>
+    <div id="seo-summary" class="seo-summary"></div>
+    <div id="seo-list"></div>
+  </div>
   <div class="section">
     <div class="section-head">
       <div class="section-title">색인된 페이지</div>
@@ -1779,6 +1813,7 @@ function loadStats(){
     document.getElementById('st-errors').textContent=st.errors||0;
     renderBreakdown(d.breakdown||[]);
     renderErrors(d.errors||[], d.queue_errors||[]);
+    renderSeo(d.seo_pages||[], d.dup_titles||[]);
     var pages=d.pages||[];
     var el=document.getElementById('pages-list');
     if(!pages.length){el.innerHTML='<div class="empty-data">아직 색인된 페이지가 없습니다</div>';return;}
@@ -1824,6 +1859,36 @@ function renderErrors(errs,qErrs){
       +'<div class="err-url">'+q.url+'</div></div>';
   });
   document.getElementById('errors-list').innerHTML=html;
+}
+function escH(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function renderSeo(pages,dups){
+  var sec=document.getElementById('seo-section');
+  if(!pages.length){sec.style.display='none';return;}
+  sec.style.display='';
+  var c={title:0,desc:0,h1:0,canon:0};
+  var rows=[];
+  pages.forEach(function(p){
+    var badges=[];
+    if(!p.title){c.title++;badges.push('<span class="badge-x">✗ title</span>');}
+    else if(p.tl<10) badges.push('<span class="badge-w">⚠ title 짧음('+p.tl+')</span>');
+    else if(p.tl>60) badges.push('<span class="badge-w">⚠ title 김('+p.tl+')</span>');
+    if(!p.description){c.desc++;badges.push('<span class="badge-x">✗ desc</span>');}
+    else if(p.dl>160) badges.push('<span class="badge-w">⚠ desc 김('+p.dl+')</span>');
+    if(!p.h1){c.h1++;badges.push('<span class="badge-x">✗ h1</span>');}
+    if(!p.canonical){c.canon++;badges.push('<span class="badge-x">✗ canonical</span>');}
+    if(badges.length) rows.push('<div class="seo-item"><div class="seo-url">'+escH(p.url)+'</div><div style="display:flex;gap:6px;flex-wrap:wrap">'+badges.join('')+'</div></div>');
+  });
+  function card(n,l){return '<div class="seo-card '+(n>0?'bad':'ok')+'"><div class="n">'+n+'</div><div class="l">'+l+'</div></div>';}
+  document.getElementById('seo-summary').innerHTML=
+    card(c.title,'title 없음')+card(c.desc,'desc 없음')+card(c.h1,'h1 없음')
+    +card(c.canon,'canonical 없음')+card(dups.length,'중복 title');
+  var dupHtml='';
+  if(dups.length){
+    dupHtml='<div style="margin:14px 0 8px;font-size:.72rem;color:var(--dim);font-weight:700">중복 제목</div>'
+      +dups.map(function(d){return '<div class="seo-item"><div class="seo-url">'+escH(d.title)+'</div><span class="badge-w">'+d.c+'개 중복</span></div>'}).join('');
+  }
+  document.getElementById('seo-list').innerHTML=
+    (rows.length?rows.join(''):'<div class="seo-ok">✓ 색인 '+pages.length+'p, 페이지별 SEO 이슈 없음</div>')+dupHtml;
 }
 function loadPages(){loadStats();}
 function runCrawl(){
