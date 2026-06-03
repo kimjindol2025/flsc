@@ -62,17 +62,14 @@
 
 ; ── 색인 저장 ──────────────────────────────────────────────
 
-(defn index-page [$site-id $url $html $status]
+(defn index-page [$site-id $url $html $status $hash]
   (try
-    (let [$tp     (now-ms)
-          $parsed (parse-page $html)
-          $tp2    (now-ms)
+    (let [$parsed (parse-page $html)
           $title  (get $parsed "title")
           $desc   (get $parsed "description")
           $h1     (get $parsed "h1")
           $body   (get $parsed "body")]
-      (page-save $site-id $url $title $desc $h1 $body $status)
-      (println (str "[T2] parse=" (- $tp2 $tp) "ms save=" (- (now-ms) $tp2) "ms"))
+      (page-save $site-id $url $title $desc $h1 $body $status $hash)
       {"ok" true "title" $title "url" $url})
     (catch $e
       (println (str "[ERROR] index-page: " $e))

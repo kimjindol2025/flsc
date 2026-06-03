@@ -1,7 +1,7 @@
-; crawler.fl — HTTP 크롤러 (URL 큐 기반, 동일 도메인)
+; crawler.fl — HTTP 크롤러 (robots.txt 준수 + sitemap 발견 + 증분 재크롤)
 
 (define MAX_DEPTH 2)
-(define MAX_PAGES 20)
+(define MAX_PAGES 30)
 
 ; ── URL 헬퍼 ──────────────────────────────────────────────
 
@@ -17,6 +17,13 @@
       (let [$host (str-slice $no-proto 0 $slash)
             $proto (if (str-starts-with $url "https://") "https://" "http://")]
         (str $proto $host)))))
+
+; url의 path 부분 추출 (origin 이후). 없으면 "/"
+(defn url-path [$url]
+  (let [$origin (url-origin $url)
+        $olen   (length $origin)]
+    (if (>= $olen (length $url)) "/"
+      (str-slice $url $olen (length $url)))))
 
 (defn same-domain? [$base-url $url]
   (let [$base-origin (url-origin $base-url)]
@@ -40,7 +47,6 @@
   (let [$hash    (str-index-of $url "#")
         $no-hash (if (>= $hash 0) (str-slice $url 0 $hash) $url)
         $len     (length $no-hash)]
-    ; 트레일링 슬래시 제거 (http://host/ → http://host) — len>8로 "https://" 보호
     (if (and (> $len 8) (str-ends-with $no-hash "/"))
       (str-slice $no-hash 0 (- $len 1))
       $no-hash)))
@@ -67,52 +73,155 @@
 
 (defn collect-links [$base-url $html]
   (let [$hrefs (extract-hrefs $html)]
-    ; $href-item: 람다 파라미터를 $h로 쓰면 _layout.flx의 전역 HTML 헬퍼 h와 충돌함
+    ; $href-item: 람다 파라미터를 $h로 쓰면 _layout.flx의 전역 헬퍼 h와 충돌함
     (filter (fn [$u] (and (not (= $u "")) (same-domain? $base-url $u)))
       (map (fn [$href-item]
         (clean-url (normalize-url $base-url $href-item)))
         $hrefs))))
 
-; ── 페이지 크롤 ────────────────────────────────────────────
+; ── B-1. robots.txt ────────────────────────────────────────
 
-(defn crawl-one [$site-id $q-id $url $depth]
+; "Disallow:" / "Sitemap:" 같은 지시자 값 추출 (대소문자 무시)
+(defn robots-directive [$line $key]
+  (let [$low (str-lower (str-trim $line))]
+    (if (str-starts-with $low $key)
+      (str-trim (str-slice (str-trim $line) (length $key) (length (str-trim $line))))
+      nil)))
+
+(defn fetch-robots [$origin]
   (try
-    (let [$res  (http-get $url)
-          $s    (get $res "status")
-          $body (get $res "body")]
-      (do
-        (queue-done $q-id)
-        (index-page $site-id $url $body $s)
-        (if (and (= $s 200) (< $depth MAX_DEPTH))
-          (let [$links (collect-links $url $body)]
+    (let [$res  (http-get (str $origin "/robots.txt"))
+          $s    (get $res "status")]
+      (if (not (= $s 200))
+        {"disallow" [] "sitemaps" []}
+        (let [$lines (str-split (get $res "body") "\n")
+              $dis   (filter (fn [$x] (not (= $x nil)))
+                       (map (fn [$l] (robots-directive $l "disallow:")) $lines))
+              $sm    (filter (fn [$x] (not (= $x nil)))
+                       (map (fn [$l] (robots-directive $l "sitemap:")) $lines))]
+          {"disallow" (filter (fn [$p] (not (= $p ""))) $dis)
+           "sitemaps" (filter (fn [$p] (not (= $p ""))) $sm)})))
+    (catch $e {"disallow" [] "sitemaps" []})))
+
+(defn path-disallowed? [$disallow-list $url]
+  (let [$path (url-path $url)]
+    (> (length (filter (fn [$d] (str-starts-with $path $d)) $disallow-list)) 0)))
+
+; ── B-2. sitemap.xml ───────────────────────────────────────
+
+(defn sm-all-between [$text $open $close]
+  (let [$parts (str-split $text $open)]
+    (if (<= (length $parts) 1)
+      []
+      (map (fn [$p]
+        (let [$idx (str-index-of $p $close)]
+          (if (< $idx 0) "" (str-trim (str-slice $p 0 $idx)))))
+        (rest $parts)))))
+
+; sitemap → [{url lastmod}]. <url> 블록 단위로 loc/lastmod 짝지음.
+(defn fetch-sitemap [$url]
+  (try
+    (let [$res (http-get $url)]
+      (if (not (= (get $res "status") 200))
+        []
+        (let [$blocks (rest (str-split (get $res "body") "<url>"))]
+          (filter (fn [$e] (not (= (get $e "url") "")))
+            (map (fn [$blk]
+              (let [$locs (sm-all-between $blk "<loc>" "</loc>")
+                    $mods (sm-all-between $blk "<lastmod>" "</lastmod>")]
+                {"url"     (if (> (length $locs) 0) (first $locs) "")
+                 "lastmod" (if (> (length $mods) 0) (first $mods) "")}))
+              $blocks)))))
+    (catch $e [])))
+
+; robots의 Sitemap: + <origin>/sitemap.xml 시도 → 큐 시드. 시드 개수 반환.
+(defn seed-from-sitemap [$site-id $origin $robots]
+  (let [$cands (concat (get $robots "sitemaps") [(str $origin "/sitemap.xml")])]
+    (loop [$rest $cands $total 0]
+      (if (= (length $rest) 0)
+        $total
+        (let [$entries (fetch-sitemap (first $rest))
+              ; queue-add 성공(고유 URL)만 카운트 — 후보 sitemap 중복 fetch 대비
+              $added (loop [$es $entries $cnt 0]
+                       (if (> (length $es) 0)
+                         (let [$e  (first $es)
+                               $ok (queue-add $site-id (clean-url (get $e "url")) 0 (get $e "lastmod"))]
+                           (recur (rest $es) (if $ok (+ $cnt 1) $cnt)))
+                         $cnt))]
+          (recur (rest $rest) (+ $total $added)))))))
+
+; ── 증분 페이지 크롤 ───────────────────────────────────────
+
+; lastmod(YYYY-MM-DD...) <= crawled_at(YYYY-MM-DD ...) → 변경 없음(앞 10자 비교)
+(defn unchanged-by-lastmod? [$lastmod $crawled-at]
+  (and $lastmod (not (= $lastmod ""))
+       $crawled-at (not (= $crawled-at ""))
+       (<= (length $lastmod) (length $crawled-at))   ; 방어
+       (let [$lm (str-slice $lastmod 0 (min 10 (length $lastmod)))
+             $ca (str-slice $crawled-at 0 (min 10 (length $crawled-at)))]
+         (not (> $lm $ca)))))   ; lastmod 날짜가 crawled 날짜보다 최신이 아니면 스킵
+
+(defn crawl-one [$site-id $q-id $url $depth $lastmod $disallow]
+  (try
+    (if (path-disallowed? $disallow $url)
+      (do (queue-done $q-id)
+          (println (str "[SKIP] disallowed " $url))
+          0)
+      (let [$prev (page-get $url)]
+        (if (and $prev (unchanged-by-lastmod? $lastmod (get $prev "crawled_at")))
+          (do (queue-done $q-id)
+              (println (str "[SKIP] unchanged-sitemap " $url))
+              0)
+          (let [$res  (http-get $url)
+                $s    (get $res "status")
+                $body (get $res "body")
+                $hash (md5 $body)]
             (do
-              (map (fn [$link] (queue-add $site-id $link (+ $depth 1))) $links)
-              (length $links)))
-          0)))
+              (queue-done $q-id)
+              (if (and $prev (= $hash (get $prev "content_hash")))
+                (do (page-touch $url)
+                    (println (str "[SKIP] unchanged-hash " $url)))
+                (index-page $site-id $url $body $s $hash))
+              (if (and (= $s 200) (< $depth MAX_DEPTH))
+                (let [$links (collect-links $url $body)]
+                  (do
+                    (map (fn [$link] (queue-add $site-id $link (+ $depth 1) "")) $links)
+                    (length $links)))
+                0))))))
     (catch $e
       (queue-error $q-id)
       (println (str "[WARN] crawl-one " $url ": " $e))
       0)))
 
-; ── 사이트 크롤 (큐 소진까지 순환) ──────────────────────────
+; ── 사이트 크롤 ────────────────────────────────────────────
 
-(defn crawl-loop [$site-id $count $max]
+(defn crawl-loop [$site-id $count $max $disallow]
   (if (>= $count $max)
     (println (str "[INFO] crawl limit reached: " $count))
     (let [$next (queue-next $site-id)]
       (if (not $next)
         (println (str "[INFO] crawl complete: " $count " pages"))
         (do
-          (crawl-one $site-id (get $next "id") (get $next "url") (get $next "depth"))
-          (crawl-loop $site-id (+ $count 1) $max))))))
+          (crawl-one $site-id (get $next "id") (get $next "url")
+                     (get $next "depth") (get $next "lastmod") $disallow)
+          (crawl-loop $site-id (+ $count 1) $max $disallow))))))
 
 (defn crawl-site [$site-id $root-url]
   (try
-    (do
-      (queue-reset $site-id)
-      (queue-add $site-id (clean-url $root-url) 0)
-      (crawl-loop $site-id 0 MAX_PAGES)
-      (site-stats $site-id))
+    (let [$origin (url-origin $root-url)
+          $robots (fetch-robots $origin)
+          $dis    (get $robots "disallow")]
+      (do
+        (queue-reset $site-id)                          ; 시드 전에 비움
+        (let [$seeded (seed-from-sitemap $site-id $origin $robots)]
+          (do
+            (if (= $seeded 0)
+              (do (queue-add $site-id (clean-url $root-url) 0 "")
+                  (println "[INFO] sitemap 없음 → root BFS 폴백"))
+              (println (str "[INFO] sitemap 시드 " $seeded "개 URL")))
+            (println (str "[INFO] robots disallow " (length $dis) "건"))
+            (crawl-loop $site-id 0 MAX_PAGES $dis)
+            (site-stats $site-id)))))
     (catch $e
       (println (str "[ERROR] crawl-site: " $e))
       {"ok" false "error" (str $e)})))
