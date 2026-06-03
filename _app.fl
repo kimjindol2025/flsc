@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-03T04:04:46.441Z
+; 생성: 2026-06-03T07:40:25.379Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -1664,9 +1664,9 @@ load();
     "description" "사이트 등록 → 크롤 → 색인 → 검색. 한글 조사 제거·동의어·SEO 진단·검색 통계·알림 지원."
     "base_url" "http://localhost:40910"
     "conventions" {
-      "result_judgement" "⚠ 중요: HTTP status는 항상 200 (FL fl-front 제약). 성공/실패는 HTTP 코드가 아니라 반드시 응답 body의 ok 또는 error 필드로 판별할 것"
-      "success" "성공: body에 {\"ok\": true, ...} 또는 데이터 객체(예: 등록 시 {id,domain,...})"
-      "error"   "실패: body에 {\"error\": \"메시지\"}. error 필드가 있으면 실패로 처리"
+      "result_judgement" "HTTP status 정상 지원(200/400/401/404/429/500). status와 body의 error 필드 모두 신뢰 가능 — 둘 중 무엇으로 판별해도 됨"
+      "success" "성공: HTTP 2xx + body {\"ok\": true, ...} 또는 데이터 객체(예: 등록 시 {id,domain,...})"
+      "error"   "실패: HTTP 4xx/5xx + body {\"error\": \"메시지\"}"
       "content_type" "요청·응답 모두 application/json (POST는 body에 JSON)"
       "id_format" "사이트 id는 site_xxxxxx 형식 (등록 응답의 id 사용)"
       "auth" "쓰기 작업(auth:required)은 X-API-Key 헤더 필요. 키는 운영자가 FLSC_API_KEY 환경변수로 설정. 인증 실패 시 body {\"error\":\"인증 필요: X-API-Key 헤더\"} (작업은 실제 차단됨). 검색·통계 등 읽기는 공개"

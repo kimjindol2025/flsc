@@ -5,20 +5,20 @@
   "path": "/root/kim/flsc",
   "repo": "https://gogs.dclub.kr/kim/flsc",
   "last_commit": "b77e06c",
-  "ports": { "app": 40910, "hmr": 40911 },
-
+  "ports": {
+    "app": 40910,
+    "hmr": 40911
+  },
   "run": {
     "build": "cd /root/kim/flsc && node fl-front-build.js",
     "start": "node /root/freelang-v11/bootstrap.js run _app.fl",
     "start_prod": "FLSC_API_KEY=<키> FLSC_ALLOW_PRIVATE=1 node /root/freelang-v11/bootstrap.js run _app.fl",
     "note": "수정 후 반드시 fl-front-build.js로 재빌드. .flx/.fl 직접 수정해도 _app.fl 안 바뀜"
   },
-
   "env": {
     "FLSC_API_KEY": "쓰기 작업 인증 키. 미설정 시 인증 비활성(하위호환)",
     "FLSC_ALLOW_PRIVATE": "1이면 사설/내부IP 크롤 허용. 미설정 시 SSRF 차단 — 내부 사이트(localhost) 크롤하려면 반드시 1로 띄울 것"
   },
-
   "files": {
     "db.fl": "SQLite 스키마+CRUD. 검색(page-search: 다중AND+제목가중치+조사제거+동의어), 통계, SEO집계, 알림(evaluate-alerts), 동의어, 한글조사(ko-strip-josa)",
     "crawler.fl": "BFS 크롤러. robots.txt 준수, sitemap 발견, 증분(unchanged-by-lastmod/hash). crawl-site 끝에서 evaluate-alerts 호출",
@@ -28,9 +28,8 @@
     "pages/api.flx": "GET /api — AI 자기설명 매니페스트 (13도구)",
     "pages/*.flx": "UI: index(대시보드) search stats synonyms alerts sites/[id]"
   },
-
   "landmines": [
-    "★ server-json의 status 인자는 무시됨 — HTTP status 항상 200 (FL fl-front 제약, express.fl 없이는 못 고침). 성공/실패는 body의 ok/error 필드로 판별. 매니페스트 result_judgement에 명시됨. 404/400/401 다 실제론 200",
+    "✅ 해소(2026-06-03): server-json/html/text status 인자 지원됨(freelang-v11 수정). HTTP status 정상(400/401/404 등). 과거엔 200 고정이었음",
     "★ 람다/let 변수에 1글자 이름($h $s $p) 금지 — _layout.flx 전역 헬퍼 h와 충돌해 함수로 평가됨. $href-item처럼 길게. (크롤러 1페이지 버그 원인이었음)",
     "★ idx-between(indexer.fl): close 검색은 반드시 str-index-of에 $start 오프셋 줄 것. 안 주면 흔한 close('>')가 원본 앞쪽에 걸려 desc/canonical 추출 실패",
     "★ 무거운 문자열 작업을 API 서버(_app.fl, 큰 힙)에서 직접 하면 GC 폭발로 100배 느림. 크롤은 crawl-runner 별도 프로세스(작은 힙)로 격리 — 602초→2초",
@@ -38,33 +37,29 @@
     "data/flsc.db는 .gitignore 처리됨 — 런타임 데이터, 커밋 안 됨",
     "shell-exec(crawl) injection 방어: http(s)+셸 메타문자 차단(safe-url?) + SSRF(crawl-url-safe?). 둘 다 통과해야 크롤"
   ],
-
   "verified": {
     "data": "실데이터 5사이트 74페이지 (blog/tasks.dclub.kr, localhost:40850/40910, gogs.dclub.kr) + 동의어 3그룹(프리랭/태스크/블로그)",
     "e2e": "등록→크롤→검색→통계 전 기능 + 인증/SSRF/rate 검증 완료",
     "blog": "구현 연재 5편 발행 (blog.dclub.kr id 966~969, 971)"
   },
-
   "roadmap_done": "v0.1~v1.0 전체 완료. SPEC.airc roadmap 참조",
-
   "next": [
-    {
-      "id": "OPT-1",
-      "title": "진짜 HTTP status 코드",
-      "what": "server-json status 200 고정은 FL fl-front 런타임 제약. 실제 4xx/5xx 필요하면 freelang-v11 런타임(express.fl 통합 또는 server-json status 지원) 작업 필요 — flsc 밖 작업",
-      "files": ["freelang-v11 런타임"]
-    },
     {
       "id": "OPT-2",
       "title": "멀티 사용자 (v1.0에서 제외했던 것)",
       "what": "사용자 계정·사이트 소유권·read-only vs admin 키. 외부 사용자 받을 때 필요. 현재 단일 운영자라 보류",
-      "files": ["db.fl(users/ownership)", "auth.fl"]
+      "files": [
+        "db.fl(users/ownership)",
+        "auth.fl"
+      ]
     },
     {
       "id": "OPT-3",
       "title": "운영 데이터 기반 개선",
       "what": "stats의 0건 검색어 보고 동의어 추가·크롤 보강. 실데이터 더 모으며 선순환. 기능 추가보다 관찰·튜닝 단계",
-      "files": ["운영"]
+      "files": [
+        "운영"
+      ]
     }
   ]
 }
