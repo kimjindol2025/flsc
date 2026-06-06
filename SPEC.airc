@@ -1,53 +1,70 @@
 {
   "$": "airc-spec",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "project": "flsc",
-  "date": "2026-06-02",
+  "date": "2026-06-07",
   "identity": {
-    "what": "FreeLang Search Console — 사이트 등록 → 크롤링 → 색인 → 검색 (미니 GSC + 검색엔진)",
-    "why": "Google Search Console의 핵심 기능을 FreeLang v11 풀스택으로 구현",
-    "for": "도메인 등록 후 자체 크롤러로 색인 생성, LIKE 검색 지원",
+    "what": "FreeLang Search Console — 사이트 등록 → 크롤 → 색인 → 검색 (미니 GSC + 검색엔진 + MCP 게이트웨이)",
+    "why": "KimNexus 5자산(blog/gogs/tasks/guestbook/read2write)을 통합 색인하고 AI가 MCP로 탐색",
+    "for": "인간: 웹 UI. AI: MCP(10도구) + REST API",
     "not": "외부 Google API 연동, 실시간 검색 순위, Core Web Vitals"
   },
   "stack": {
     "runtime": "FreeLang v11 (bootstrap.js)",
-    "build": "fl-front-build.js",
+    "bootstrap": "/home/kimjin/freelang-v11/bootstrap.js",
+    "build_tool": "fl-front-build.js (pages/*.flx → _app.fl)",
     "port": 40910,
-    "db": "SQLite (data/flsc.db)"
+    "db": "SQLite (data/flsc.db)",
+    "mcp_service": "search-mcp (port 40063)",
+    "pm2_name": "flsc"
+  },
+  "auth": {
+    "web_ui": "쿠키 세션. /login POST → fl_session 쿠키. 계정: admin/admin123 (_auth.flx)",
+    "mcp_api": "Bearer 코드 (auth-codes.json SHA256). 신뢰 IP(127.0.0.1, 192.168.45.0/24, 123.212.111.26)는 통과",
+    "read_api": "인증 없음",
+    "code_mgmt": "SSH 73서버 직접 auth-codes.json 편집 또는 /codes 웹 UI"
   },
   "modules": {
-    "db.fl": "SQLite 스키마 + CRUD (sites/crawl_queue/pages)",
-    "crawler.fl": "HTTP 크롤러 (BFS 큐 기반, 동일 도메인, 최대 50페이지)",
-    "indexer.fl": "HTML 파싱 (title/h1/description/body) + DB 저장"
+    "db.fl": "SQLite 스키마+CRUD. page-search(다중AND+제목가중치+조사제거+동의어), 통계, SEO집계, evaluate-alerts, ko-strip-josa",
+    "crawler.fl": "BFS 크롤러. robots.txt 준수, sitemap 발견, 증분(unchanged-by-lastmod/hash). 끝에서 evaluate-alerts 호출",
+    "indexer.fl": "HTML 파싱(title/desc/h1/canonical/body) + DB 저장",
+    "crawl-runner.fl": "독립 프로세스 크롤러. crawl.flx가 shell로 띄움. env: shell-env(FLSC_SITE/FLSC_URL)",
+    "auth.fl": "v1.0 보안 잔재(key-ok? crawl-url-safe? rate-ok?). 현재 쿠키세션(auth-check)이 쓰기 보호",
+    "pages/_auth.flx": "쿠키 세션 헬퍼: auth-check auth-login auth-logout auth-required"
   },
   "routes": {
     "GET /": "대시보드 (사이트 목록 + 통계)",
-    "GET /sites/add": "사이트 등록 폼",
-    "GET /sites/:id": "사이트 상세 (크롤 현황, 색인 목록)",
     "GET /search": "검색 UI",
-    "POST /api/sites": "사이트 등록",
-    "GET /api/sites": "전체 목록",
-    "GET /api/sites/:id": "단건 + 통계 + 페이지 목록",
-    "POST /api/sites/:id/crawl": "크롤 실행 (동기, 최대 50페이지)",
-    "POST /api/sites/:id/delete": "삭제",
-    "GET /api/search?q=&site=": "검색 (SQLite LIKE)"
+    "GET /stats": "통계",
+    "GET /synonyms": "동의어 관리",
+    "GET /alerts": "알림",
+    "GET /login": "로그인 폼",
+    "POST /login": "로그인 처리 → 쿠키 세션",
+    "GET /logout": "로그아웃 → 세션 삭제",
+    "GET /codes": "MCP 코드 관리 (로그인 필요)",
+    "POST /codes": "코드 폐기 (action=revoke, 로그인 필요)",
+    "GET /guide": "MCP 연결 가이드",
+    "GET /api": "자기설명 매니페스트",
+    "POST /api/sites/:id/crawl": "크롤 실행 (쿠키 세션 필요, 백그라운드 별도 프로세스)",
+    "POST /api/sites/:id/delete": "삭제 (쿠키 세션 필요)"
   },
+  "landmines": [
+    "shell-env으로 env 읽기. fl-env-get은 존재하지 않음",
+    "now-ms로 밀리초 타임스탬프. now는 ISO 문자열 반환 (kimjin 런타임)",
+    "람다/let 변수 1글자 이름($h $s $p) 금지 — _layout.flx 전역 헬퍼와 충돌",
+    "crawl은 반드시 별도 프로세스(crawl-runner.fl). 큰 힙 직접 실행 시 GC 폭발",
+    "blog site_id = 'site_708376' (sites 테이블 PK). pages 테이블과 JOIN 시 이 값으로",
+    "fl-front-build.js POST 라우트 감지: defn render_post [req] 형식이어야 함 ([$req] 아님)",
+    "data/flsc.db는 gitignore — 런타임 데이터, 커밋 안 됨",
+    "HTTP status는 항상 200 (FL 제약). body.ok / body.error로 판별"
+  ],
   "roadmap": {
-    "v0.1": "사이트 등록 + DB ✅",
-    "v0.2": "크롤러 (BFS, 동일도메인) ✅",
-    "v0.3": "색인 엔진 (SQLite) ✅",
-    "v0.4": "검색 UI ✅",
-    "v0.4.1": "검색 품질: 제목가중치+다중AND+스니펫+빈결과UX ✅",
-    "v0.4.2": "크롤러 확장: robots.txt 준수+sitemap 자동발견+증분재크롤(lastmod+hash) ✅",
-    "v0.5": "검색 콘솔: 상태코드 분포+오류 리포트(4xx/5xx)+크롤 통계 ✅",
-    "v0.7": "검색 통계: 검색어 로그+클릭 추적+CTR+0건 검색어 ✅",
-    "v0.7.1": "한글 검색: 조사/관형형 제거 stemming(수정을→수정, 완료된→완료) ✅",
-    "v0.7.2": "동의어 사전: 그룹 OR 확장(프리랭=freelang), 관리 UI/API ✅",
-    "v0.6": "SEO 진단: title/desc/h1/canonical 누락+길이+중복title (사이트 콘솔 통합) ✅",
-    "v0.8": "알림: 크롤 스냅샷 비교(색인급감/404급증/5xx/크롤실패), 배너+해제 ✅",
-    "v0.9": "AI 자기설명 매니페스트: GET /api → 13도구 스펙+규약+워크플로우 ✅",
-    "v1.0": "안전한 운영 코어: API Key 인증(쓰기 보호)+SSRF 가드(사설IP 차단)+Rate Limit(crawl 분당10) ✅"
+    "v0.1~v1.0": "사이트등록/크롤/색인/검색/통계/SEO/알림/동의어/MCP매니페스트/API Key ✅",
+    "v1.1": "웹 인증: 쿠키 세션(login/logout/codes) + MCP 신뢰 IP 화이트리스트 ✅"
   },
-  "hot": "v0.1~v0.8 로드맵 전체 완료. 다음=실데이터 운영/관찰",
-  "nodes": {}
+  "next": [
+    "search.dclub.kr/mcp Claude Code 등록 → recall/asset/code_get 직접 MCP 도구화",
+    "멀티 사용자 / 사이트 소유권 (외부 사용자 시)",
+    "0건 검색어 기반 동의어 추가·크롤 보강"
+  ]
 }
