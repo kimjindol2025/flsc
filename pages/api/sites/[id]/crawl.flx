@@ -3,45 +3,40 @@
 ; 직접 크롤하면 GC 폭발로 22배 느림(44초 vs 2초). 작은 힙 프로세스로 격리.
 
 (load "db.fl")
-(load "auth.fl")
 
-(define FLSC_BOOTSTRAP "/root/freelang-v11/bootstrap.js")
-(define FLSC_DIR "/root/kim/flsc")
+(define FLSC_BOOTSTRAP "/home/kimjin/freelang-v11/bootstrap.js")
+(define FLSC_DIR "/home/kim/repos/flsc")
 
 ; shell injection 방어: http(s) URL + 셸 메타문자 차단
-(defn flsc-meta? [$u $ch] (>= (str-index-of $u $ch) 0))
+(defn has-meta? [$u $ch] (> (str-count $u $ch) 0))
 (defn safe-url? [$u]
-  (and (or (str-starts-with $u "http://") (str-starts-with $u "https://"))
-       (not (flsc-meta? $u " "))  (not (flsc-meta? $u ";"))
-       (not (flsc-meta? $u "&"))  (not (flsc-meta? $u "|"))
-       (not (flsc-meta? $u "`"))  (not (flsc-meta? $u "$"))
-       (not (flsc-meta? $u "("))  (not (flsc-meta? $u ")"))
-       (not (flsc-meta? $u "<"))  (not (flsc-meta? $u ">"))
-       (not (flsc-meta? $u "'"))  (not (flsc-meta? $u "\""))))
+  (and (or (> (str-count $u "http://") 0) (> (str-count $u "https://") 0))
+       (not (has-meta? $u " "))  (not (has-meta? $u ";"))
+       (not (has-meta? $u "&"))  (not (has-meta? $u "|"))
+       (not (has-meta? $u "`"))  (not (has-meta? $u "$"))
+       (not (has-meta? $u "("))  (not (has-meta? $u ")"))
+       (not (has-meta? $u "<"))  (not (has-meta? $u ">"))
+       (not (has-meta? $u "'"))  (not (has-meta? $u "\""))))
 
 (defn render [$req]
   (server-json {"error" "POST only"} 405))
 
 (defn render_post [req]
-  (if (not (key-ok? req))
-    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
-      (if (not (rate-ok? 10))
-        (server-json {"error" "Rate limit: 크롤은 분당 10회"} 429)
-        (try
-          (let [$id   (get (get req "params") "id")
-                $site (site-get $id)]
-            (if (not $site)
-              (server-json {"error" "Not found"} 404)
-              (let [$body (get req "body")
-                    $url  (str-trim (or (get $body "url") (str "http://" (get $site "domain"))))]
-                (cond
-                  (not (safe-url? $url))
-                    (server-json {"error" "유효하지 않은 URL (http/https + 셸 메타문자 불가)"} 400)
-                  (not (crawl-url-safe? $url))
-                    (server-json {"error" "차단된 URL: 사설/예약 IP (FLSC_ALLOW_PRIVATE로 허용)"} 400)
-                  true
-                    (let [$cmd (str "cd " FLSC_DIR " && FLSC_SITE=" $id " FLSC_URL='" $url
-                                    "' node " FLSC_BOOTSTRAP " run crawl-runner.fl")]
-                      (shell-exec $cmd)
-                      (server-json {"ok" true "stats" (site-stats $id) "start_url" $url} 200))))))
-          (catch $e (server-json {"error" (str $e)} 500))))))
+  (let [user (auth-check req)]
+    (if (not user)
+      (server-json {"error" "관리자 로그인 필요 (/login)"} 401)
+      (try
+        (let [$id   (get (get req "params") "id")
+              $site (site-get $id)]
+          (if (not $site)
+            (server-json {"error" "Not found"} 404)
+            (let [$body (get req "body")
+                  $url  (str-trim (or (get $body "url") (str "http://" (get $site "domain"))))]
+              (if (not (safe-url? $url))
+                (server-json {"error" "유효하지 않은 URL"} 400)
+                (let [$cmd (str "cd " FLSC_DIR " && FLSC_SITE=" $id
+                                " FLSC_URL='" $url
+                                "' node " FLSC_BOOTSTRAP " run crawl-runner.fl &")]
+                  (shell $cmd)
+                  (server-json {"ok" true "site_id" $id "start_url" $url} 200))))))
+        (catch $e (server-json {"error" (str $e)} 500))))))
