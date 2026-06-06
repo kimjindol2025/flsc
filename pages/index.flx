@@ -60,6 +60,8 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
       <a href="/stats" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">통계</a>
       <a href="/synonyms" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">동의어</a>
       <a href="/alerts" id="nav-alerts" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">알림</a>
+      <a href="/guide" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">📡 MCP 연결</a>
+      <a href="/login" class="btn btn-sm" style="background:var(--raised);border:1px solid var(--faint);color:var(--tx);text-decoration:none">🔑 로그인</a>
       <a href="/sites/add" class="btn btn-sm">+ 사이트 등록</a>
     </div>
   </div>
