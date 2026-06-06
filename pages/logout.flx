@@ -1,0 +1,5 @@
+; pages/logout.flx — 세션 종료 → /login 리다이렉트
+
+(defn render [$req]
+  (let [cookie (auth-logout $req)]
+    (server-redirect-cookie "/login" cookie)))

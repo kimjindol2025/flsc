@@ -1,0 +1,54 @@
+; pages/login.flx — 관리자 로그인 (쿠키 세션)
+
+(defn login-html [error]
+  (str """
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>로그인 — FLSC</title>
+<style>
+:root{--ink:#0d0d12;--surface:#13131c;--rim:rgba(99,102,241,.18);--pop:#6366f1;--pop2:#8b5cf6;--tx:#dde1f0;--dim:#6b7280;--err:#ef4444;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh;display:flex;align-items:center;justify-content:center}
+.card{background:var(--surface);border:1px solid var(--rim);border-radius:18px;padding:36px;width:100%;max-width:380px}
+.logo{font-size:1.4rem;font-weight:900;background:linear-gradient(135deg,#a78bfa,#67e8f9);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:24px;text-align:center}
+label{display:block;font-size:.8rem;color:var(--dim);margin-bottom:6px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+input{width:100%;background:#0a0a10;border:1px solid rgba(99,102,241,.25);border-radius:10px;padding:12px 14px;color:var(--tx);font-size:.95rem;outline:none;margin-bottom:16px}
+input:focus{border-color:var(--pop)}
+.btn{width:100%;background:linear-gradient(135deg,var(--pop),var(--pop2));color:#fff;border:none;border-radius:10px;padding:13px;font-size:.95rem;font-weight:700;cursor:pointer}
+.btn:hover{opacity:.9}
+.err{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:10px;padding:10px 14px;font-size:.85rem;color:#fca5a5;margin-bottom:16px}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">FLSC</div>
+  """
+  (if (not (= error ""))
+    (str "<div class='err'>" error "</div>")
+    "")
+  """
+  <form method="POST" action="/login">
+    <label>아이디</label>
+    <input type="text" name="username" autofocus autocomplete="username">
+    <label>비밀번호</label>
+    <input type="password" name="password" autocomplete="current-password">
+    <button class="btn" type="submit">로그인</button>
+  </form>
+</div>
+</body>
+</html>
+"""))
+
+(defn render [$req]
+  (server-html (login-html "")))
+
+(defn render_post [req]
+  (let [user (form-get req "username")
+        pass (form-get req "password")
+        cookie (auth-login user pass)]
+    (if cookie
+      (server-redirect-cookie "/mcp" cookie)
+      (server-html (login-html "아이디 또는 비밀번호가 틀렸습니다.")))))

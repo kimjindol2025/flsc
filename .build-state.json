@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "time": "2026-06-03T07:40:25.487Z",
+  "time": "2026-06-06T14:43:30.018Z",
   "routes": [
     {
       "route": "/alerts",
@@ -68,9 +68,29 @@
       "fn": "page_api"
     },
     {
+      "route": "/guide",
+      "file": "pages/guide.flx",
+      "fn": "page_guide"
+    },
+    {
       "route": "/",
       "file": "pages/index.flx",
       "fn": "page_index"
+    },
+    {
+      "route": "/login",
+      "file": "pages/login.flx",
+      "fn": "page_login"
+    },
+    {
+      "route": "/logout",
+      "file": "pages/logout.flx",
+      "fn": "page_logout"
+    },
+    {
+      "route": "/mcp",
+      "file": "pages/mcp.flx",
+      "fn": "page_mcp"
     },
     {
       "route": "/search",
@@ -119,12 +139,16 @@
     "1603-1624": "pages/api/synonyms/[gid]/delete.flx",
     "1627-1653": "pages/api/synonyms.flx",
     "1656-1758": "pages/api.flx",
-    "1761-1931": "pages/index.flx",
-    "1934-2058": "pages/search.flx",
-    "2061-2304": "pages/sites/[id].flx",
-    "2307-2375": "pages/sites/add.flx",
-    "2378-2471": "pages/stats.flx",
-    "2474-2594": "pages/synonyms.flx"
+    "1761-1885": "pages/guide.flx",
+    "1888-2059": "pages/index.flx",
+    "2062-2121": "pages/login.flx",
+    "2124-2131": "pages/logout.flx",
+    "2134-2343": "pages/mcp.flx",
+    "2346-2470": "pages/search.flx",
+    "2473-2716": "pages/sites/[id].flx",
+    "2719-2787": "pages/sites/add.flx",
+    "2790-2883": "pages/stats.flx",
+    "2886-3012": "pages/synonyms.flx"
   },
   "warnings": []
 }
