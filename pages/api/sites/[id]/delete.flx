@@ -1,16 +1,17 @@
 ; pages/api/sites/[id]/delete.flx — POST /api/sites/:id/delete
+; 관리자 쿠키 세션 필요 (Claude 등 API Key로는 삭제 불가)
 
 (load "db.fl")
-(load "auth.fl")
 
 (defn render [$req]
   (server-json {"error" "POST only"} 405))
 
 (defn render_post [req]
-  (if (not (key-ok? req))
-    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+  (let [user (auth-check req)]
+    (if (not user)
+      (server-json {"error" "관리자 로그인 필요 (/login)"} 401)
       (try
         (let [$id (get (get req "params") "id")]
           (site-delete $id)
           (server-json {"ok" true} 200))
-        (catch $e (server-json {"error" (str $e)} 500)))))
+        (catch $e (server-json {"error" (str $e)} 500))))))

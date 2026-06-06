@@ -1,5 +1,5 @@
 ; _app.fl — 자동 생성. 직접 수정 금지.
-; 생성: 2026-06-06T15:03:06.063Z
+; 생성: 2026-06-06T15:15:30.496Z
 
 
 ; ── fl-front 내장 헬퍼 (자동 주입) ──
@@ -1506,21 +1506,22 @@ load();
 
 ; ── pages/api/sites/[id]/delete.flx ──
 ; pages/api/sites/[id]/delete.flx — POST /api/sites/:id/delete
+; 관리자 쿠키 세션 필요 (Claude 등 API Key로는 삭제 불가)
 
-; (load already inlined)
 ; (load already inlined)
 
 (defn page_api_sites_id_delete__inner [req]
   (server-json {"error" "POST only"} 405))
 
 (defn page_api_sites_id_delete_post__inner [req]
-  (if (not (key-ok? req))
-    (server-json {"error" "인증 필요: X-API-Key 헤더"} 401)
+  (let [user (auth-check req)]
+    (if (not user)
+      (server-json {"error" "관리자 로그인 필요 (/login)"} 401)
       (try
         (let [$id (get (get req "params") "id")]
           (site-delete $id)
           (server-json {"ok" true} 200))
-        (catch $e (server-json {"error" (str $e)} 500)))))
+        (catch $e (server-json {"error" (str $e)} 500))))))
 (defn page_api_sites_id_delete [req]
   (try (page_api_sites_id_delete__inner req)
     (catch $err (dev-error-page "/api/sites/:id/delete" (str $err)))))
