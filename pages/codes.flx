@@ -98,7 +98,7 @@ code{background:var(--raised);padding:2px 7px;border-radius:6px;font-size:.82em;
                    "<td>" (if use-cnt (str use-cnt) "0") "</td>"
                    "<td>" (if last-ip (str last-ip) "-") "</td>"
                    "<td>"
-                   "<form method='POST' action='/mcp' style='display:inline'>"
+                   "<form method='POST' action='/codes' style='display:inline'>"
                    "<input type='hidden' name='action' value='revoke'>"
                    "<input type='hidden' name='label' value='" (get c "label") "'>"
                    "<button class='btn btn-sm btn-danger' type='submit'>폐기</button>"

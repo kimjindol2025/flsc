@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "time": "2026-06-06T14:57:33.788Z",
+  "time": "2026-06-06T15:00:08.451Z",
   "routes": [
     {
       "route": "/alerts",
@@ -68,6 +68,11 @@
       "fn": "page_api"
     },
     {
+      "route": "/codes",
+      "file": "pages/codes.flx",
+      "fn": "page_codes"
+    },
+    {
       "route": "/guide",
       "file": "pages/guide.flx",
       "fn": "page_guide"
@@ -86,11 +91,6 @@
       "route": "/logout",
       "file": "pages/logout.flx",
       "fn": "page_logout"
-    },
-    {
-      "route": "/mcp",
-      "file": "pages/mcp.flx",
-      "fn": "page_mcp"
     },
     {
       "route": "/search",
@@ -139,11 +139,11 @@
     "1603-1624": "pages/api/synonyms/[gid]/delete.flx",
     "1627-1653": "pages/api/synonyms.flx",
     "1656-1758": "pages/api.flx",
-    "1761-1885": "pages/guide.flx",
-    "1888-2059": "pages/index.flx",
-    "2062-2121": "pages/login.flx",
-    "2124-2131": "pages/logout.flx",
-    "2134-2288": "pages/mcp.flx",
+    "1761-1915": "pages/codes.flx",
+    "1918-2042": "pages/guide.flx",
+    "2045-2216": "pages/index.flx",
+    "2219-2278": "pages/login.flx",
+    "2281-2288": "pages/logout.flx",
     "2291-2415": "pages/search.flx",
     "2418-2661": "pages/sites/[id].flx",
     "2664-2732": "pages/sites/add.flx",
