@@ -1,4 +1,4 @@
-; pages/mcp.flx — MCP 인증코드 발급/관리 (로그인 필요)
+; pages/mcp.flx — MCP 활성 코드 조회 + 폐기 (로그인 필요, 발급은 SSH CLI만)
 
 (define MCP_AUTH_FILE "/home/kim/repos/search-mcp/auth-codes.json")
 
@@ -22,16 +22,15 @@
            (if (< (get p "month") 10) (str "0" (get p "month")) (str (get p "month"))) "-"
            (if (< (get p "day") 10) (str "0" (get p "day")) (str (get p "day")))))))
 
-(defn mcp-page [codes new-code user]
-  (let [active (filter mcp-active? codes)
-        revoked (filter (fn [c] (get c "revoked")) codes)]
+(defn mcp-page [codes]
+  (let [active (filter mcp-active? codes)]
     (str """
 <!DOCTYPE html>
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MCP 코드 관리 — FLSC</title>
+<title>MCP 코드 현황 — FLSC</title>
 <style>
 :root{--ink:#0d0d12;--surface:#13131c;--raised:#1c1c28;--rim:rgba(99,102,241,.18);
   --pop:#6366f1;--pop2:#8b5cf6;--go:#10b981;--warn:#f59e0b;--err:#ef4444;
@@ -52,65 +51,24 @@ body{background:var(--ink);color:var(--tx);font-family:-apple-system,BlinkMacSys
 .section{margin-bottom:32px}
 .section-title{font-size:.75rem;font-weight:700;color:var(--dim);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
 .card{background:var(--surface);border:1px solid var(--rim);border-radius:14px;padding:20px}
-.code-box{background:#0a0a10;border:2px solid rgba(16,185,129,.4);border-radius:12px;padding:18px 20px;font-family:"SF Mono",Menlo,monospace;font-size:.88rem;color:#34d399;word-break:break-all;margin-bottom:8px}
-.code-hint{font-size:.8rem;color:var(--warn);margin-bottom:0}
-.field-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
-.field{flex:1;min-width:140px}
-label{display:block;font-size:.78rem;color:var(--dim);margin-bottom:6px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
-input[type=text],input[type=number]{width:100%;background:#0a0a10;border:1px solid var(--faint);border-radius:10px;padding:10px 13px;color:var(--tx);font-size:.9rem;outline:none}
-input:focus{border-color:var(--pop)}
 table{width:100%;border-collapse:collapse;font-size:.85rem}
 th{text-align:left;padding:8px 12px;border-bottom:1px solid var(--faint);color:var(--dim);font-size:.73rem;text-transform:uppercase}
 td{padding:10px 12px;border-bottom:1px solid rgba(99,102,241,.08)}
 tr:last-child td{border-bottom:none}
-.badge{display:inline-block;padding:2px 9px;border-radius:20px;font-size:.72rem;font-weight:700}
-.badge-ok{background:rgba(16,185,129,.15);color:#34d399}
-.badge-off{background:rgba(107,114,128,.15);color:var(--dim)}
 code{background:var(--raised);padding:2px 7px;border-radius:6px;font-size:.82em;color:#67e8f9;font-family:"SF Mono",Menlo,monospace}
 .empty{color:var(--dim);font-size:.9rem;text-align:center;padding:24px}
+.cli-box{background:#0a0a10;border:1px solid var(--faint);border-radius:10px;padding:14px 16px;font-family:"SF Mono",Menlo,monospace;font-size:.82rem;color:#c5cae9;line-height:1.6}
+.cli-box .c{color:#6b7280}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="header">
-    <div class="logo">FLSC <span style="font-size:.6rem;color:var(--dim);font-weight:400;-webkit-text-fill-color:var(--dim)">MCP 코드 관리</span></div>
+    <div class="logo">FLSC <span style="font-size:.6rem;color:var(--dim);font-weight:400;-webkit-text-fill-color:var(--dim)">MCP 코드 현황</span></div>
     <div class="nav">
       <a href="/" class="btn btn-sm btn-ghost">홈</a>
       <a href="/guide" class="btn btn-sm btn-ghost">연결 가이드</a>
       <a href="/logout" class="btn btn-sm btn-ghost">로그아웃</a>
-    </div>
-  </div>
-"""
-    (if (not (= new-code nil))
-      (str """
-  <div class="section">
-    <div class="section-title">✅ 발급 완료 — 지금 복사하세요 (다시 볼 수 없음)</div>
-    <div class="card">
-      <div class="code-box">""" new-code """</div>
-      <div class="code-hint">⚠️ 이 코드는 지금만 표시됩니다. 클로드 MCP 설정에 붙여넣기 하세요.</div>
-    </div>
-  </div>
-""")
-      "")
-    """
-  <div class="section">
-    <div class="section-title">새 코드 발급</div>
-    <div class="card">
-      <form method="POST" action="/mcp">
-        <div class="field-row">
-          <div class="field">
-            <label>라벨 (기기명)</label>
-            <input type="text" name="label" placeholder="예: 폰, 노트북, 클로드-웹" required>
-          </div>
-          <div class="field" style="max-width:120px">
-            <label>유효일수</label>
-            <input type="number" name="days" value="90" min="0" max="3650">
-          </div>
-          <input type="hidden" name="action" value="issue">
-          <button class="btn" type="submit" style="margin-bottom:0">발급</button>
-        </div>
-        <div style="margin-top:8px;font-size:.78rem;color:var(--dim)">0일 = 무기한 | 코드는 발급 직후 1회만 표시</div>
-      </form>
     </div>
   </div>
 
@@ -129,10 +87,10 @@ code{background:var(--raised);padding:2px 7px;border-radius:6px;font-size:.82em;
 """
         (str-join ""
           (map (fn [c]
-            (let [exp (mcp-fmt-date (get c "expires"))
+            (let [exp      (mcp-fmt-date (get c "expires"))
                   last-used (get c "last_used")
-                  use-cnt (get c "use_count")
-                  last-ip (get c "last_ip")]
+                  use-cnt  (get c "use_count")
+                  last-ip  (get c "last_ip")]
               (str "<tr>"
                    "<td><code>" (get c "label") "</code></td>"
                    "<td>" exp "</td>"
@@ -157,15 +115,14 @@ code{background:var(--raised);padding:2px 7px;border-radius:6px;font-size:.82em;
   </div>
 
   <div class="section">
-    <div class="section-title">사용 방법</div>
+    <div class="section-title">코드 발급 (SSH 73 서버)</div>
     <div class="card">
-      <div style="font-size:.85rem;color:var(--dim);line-height:1.8">
-        <strong style="color:var(--tx)">Claude Code (MCP 설정):</strong><br>
-        <code>claude mcp add search-hub --transport http https://search.dclub.kr/mcp --header "Authorization: Bearer &lt;코드&gt;"</code>
-        <br><br>
-        <strong style="color:var(--tx)">모바일 클로드:</strong><br>
-        Settings → Integrations → MCP → URL: <code>https://search.dclub.kr/mcp</code> → Header: <code>Authorization: Bearer &lt;코드&gt;</code>
+      <div class="cli-box">
+node /home/kim/repos/search-mcp/auth.js issue &lt;라벨&gt; [일수]<br>
+<span class="c"># 예: node auth.js issue 폰 90</span><br>
+<span class="c"># 예: node auth.js issue 클로드-웹 0   (무기한)</span>
       </div>
+      <div style="margin-top:10px;font-size:.8rem;color:var(--dim)">SSH 73 접근 = 1차 보안. 웹에서는 발급 불가.</div>
     </div>
   </div>
 </div>
@@ -175,30 +132,18 @@ code{background:var(--raised);padding:2px 7px;border-radius:6px;font-size:.82em;
 
 (defn render [$req]
   (auth-required $req (fn [user]
-    (let [codes (mcp-load-codes)]
-      (server-html (mcp-page codes nil user))))))
+    (server-html (mcp-page (mcp-load-codes))))))
 
 (defn render_post [req]
   (auth-required req (fn [user]
     (let [action (form-get req "action")]
       (if (= action "revoke")
-        (let [label (form-get req "label")
-              codes (mcp-load-codes)
+        (let [label   (form-get req "label")
+              codes   (mcp-load-codes)
               updated (map (fn [c]
                 (if (= (get c "label") label)
                   (assoc c "revoked" true)
                   c)) codes)]
           (mcp-save-codes updated)
           (server-redirect "/mcp"))
-        (let [label (form-get req "label")
-              days-str (form-get req "days")
-              days (if (= days-str "") 90 (str-to-num days-str))
-              code (str "smcp_" (random_bytes 24))
-              hash (sha256 code)
-              ts (now-ms)
-              expires (if (> days 0) (date_add ts "days" days) nil)
-              codes (mcp-load-codes)
-              entry {"label" label "hash" hash "created" ts "expires" expires "revoked" false}
-              new-codes (push codes entry)]
-          (mcp-save-codes new-codes)
-          (server-html (mcp-page new-codes code user))))))))
+        (server-redirect "/mcp"))))))
