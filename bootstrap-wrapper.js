@@ -10,5 +10,5 @@ process.on('SIGINT', () => {
   Promise.all(servers.map(s => new Promise(r => s.close(r)))).then(() => process.exit(0));
   setTimeout(() => process.exit(0), 4500);
 });
-process.argv = ['node', '/home/kimjin/freelang-v11/bootstrap.js', 'run', '/root/kim/flsc/_app.fl'];
+process.argv = ['node', '/home/kimjin/freelang-v11/bootstrap.js', 'run', '/home/kim/repos/flsc/_app.fl'];
 require('/home/kimjin/freelang-v11/bootstrap.js');
