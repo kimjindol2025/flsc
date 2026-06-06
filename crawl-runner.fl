@@ -7,8 +7,8 @@
 (load "indexer.fl")
 (load "crawler.fl")
 
-(define SID (fl-env-get "FLSC_SITE"))
-(define URL (fl-env-get "FLSC_URL"))
+(define SID (shell-env "FLSC_SITE"))
+(define URL (shell-env "FLSC_URL"))
 
 (if (or (not SID) (not URL))
   (println "ERR: FLSC_SITE/FLSC_URL 필요")
