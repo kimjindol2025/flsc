@@ -1,7 +1,7 @@
 ; auth.fl — v1.0 안전한 운영 코어 (API Key 인증 + SSRF 가드 + Rate Limit)
 
-(define FLSC_KEY (fl-env-get "FLSC_API_KEY"))
-(define ALLOW_PRIVATE (fl-env-get "FLSC_ALLOW_PRIVATE"))
+(define FLSC_KEY (shell-env "FLSC_API_KEY"))
+(define ALLOW_PRIVATE (shell-env "FLSC_ALLOW_PRIVATE"))
 
 (defn auth-enabled? []
   (and FLSC_KEY (not (= FLSC_KEY ""))))
